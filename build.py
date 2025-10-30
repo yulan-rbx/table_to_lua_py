@@ -32,12 +32,15 @@ def clean_build_dirs():
 def build_gui():
     """构建GUI版本"""
     print("\n开始构建GUI版本...")
+    # PyInstaller 在不同平台的 --add-data 分隔符不同：Windows 使用 ';'，类Unix使用 ':'
+    data_sep = ';' if os.name == 'nt' else ':'
+    add_data_arg = f"--add-data=example_data.csv{data_sep}."
     cmd = [
         "pyinstaller",
         "--onefile",
         "--windowed",
         "--name=TableToLuaConverter-GUI",
-        "--add-data=example_data.csv;.",
+        add_data_arg,
         "--hidden-import=tkinter",
         "--hidden-import=tkinter.ttk",
         "--hidden-import=tkinter.filedialog",
@@ -58,12 +61,15 @@ def build_gui():
 def build_cli():
     """构建命令行版本"""
     print("\n开始构建命令行版本...")
+    # PyInstaller 在不同平台的 --add-data 分隔符不同：Windows 使用 ';'，类Unix使用 ':'
+    data_sep = ';' if os.name == 'nt' else ':'
+    add_data_arg = f"--add-data=example_data.csv{data_sep}."
     cmd = [
         "pyinstaller",
         "--onefile",
         "--console",
         "--name=TableToLuaConverter-CLI",
-        "--add-data=example_data.csv;.",
+        add_data_arg,
         "--hidden-import=pandas",
         "--hidden-import=openpyxl",
         "--hidden-import=click",
