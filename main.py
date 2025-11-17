@@ -85,10 +85,20 @@ class TableToLuaConverter:
         elif isinstance(value, bool):
             return "true" if value else "false"
         elif isinstance(value, (int, float)):
-            if isinstance(value, float) and value.is_integer():
-                return str(int(value))
+            # 如果Python表示形式为科学计数法，则直接使用该表示
+            if isinstance(value, float):
+                s = str(value)
+                if 'e' in s or 'E' in s:
+                    return s
+                if value.is_integer():
+                    return str(int(value))
             return str(value)
         elif isinstance(value, str):
+            # 保留科学计数法形式的数字为Lua数值字面量（不加引号）
+            import re
+            s = value.strip()
+            if re.fullmatch(r"[+-]?(?:\d+\.?\d*|\d*\.?\d+)[eE][+-]?\d+", s):
+                return s
             # 转义特殊字符
             escaped = value.replace('\\', '\\\\').replace('"', '\\"').replace('\n', '\\n').replace('\r', '\\r')
             return f'"{escaped}"'
