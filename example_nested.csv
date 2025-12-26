@@ -1,0 +1,8 @@
+id,group_items,,,
+1001,item_type,id,weight,num
+,Equip,1,100,1
+,Equip,2,100,1
+1002,item_type,id,weight,num
+,Material,10,50,5
+,Material,11,30,3
+,Material,12,20,2

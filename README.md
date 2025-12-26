@@ -9,6 +9,7 @@
   - 键值对格式 (使用列名作为键)
   - 数组格式 (数字索引)
   - 紧凑数组格式
+  - **嵌套结构格式** (支持多级表头)
 - 🖥️ **双界面**: 命令行工具 + 图形界面
 - 🔍 **预览功能**: 转换前可预览结果
 - 🌏 **中文支持**: 自动检测多种中文编码
@@ -64,6 +65,9 @@ uv run python main.py data.csv --index-based
 
 # 使用数字索引而非列名
 uv run python main.py data.csv --no-keys
+
+# 嵌套结构模式（支持多级表头）
+uv run python main.py convert nested_data.csv --nested
 
 # 使用飞书在线表格
 uv run python main.py convert "https://example.feishu.cn/sheets/shtcnxxxxxx" -o output.lua \
@@ -133,6 +137,7 @@ uv run python main.py list-configs --config-file my_configs.json
 - `-s, --sheet`: Excel工作表名称
 - `--no-keys`: 不使用列名作为键，使用数字索引
 - `--index-based`: 生成基于索引的数组格式
+- `--nested`: 启用嵌套结构解析模式
 - `--preview`: 预览转换结果而不保存文件
 
 ## 转换示例
@@ -179,6 +184,62 @@ local data = {
 
 return data
 ```
+
+### 嵌套结构示例
+
+对于包含嵌套数据的表格，使用 `--nested` 选项：
+
+#### 输入 (CSV - 嵌套结构)
+```csv
+id,group_items,,,
+1001,item_type,id,weight,num
+,Equip,1,100,1
+,Equip,2,100,1
+1002,item_type,id,weight,num
+,Material,10,50,5
+```
+
+表格结构说明：
+- 第一行是主列名 (`id`) 和嵌套字段名 (`group_items`)
+- 每个主记录的第一行包含主字段值和嵌套子表的列名
+- 后续行是嵌套数据（主字段列为空）
+
+#### 输出 (Lua - 嵌套格式)
+```lua
+-- 自动生成的Lua表，共 2 行数据
+local data = {
+    {
+        id = 1001,
+        group_items = {
+            {
+                item_type = "Equip",
+                id = 1,
+                weight = 100,
+                num = 1,
+            },
+            {
+                item_type = "Equip",
+                id = 2,
+                weight = 100,
+                num = 1,
+            },
+        },
+    },
+    {
+        id = 1002,
+        group_items = {
+            item_type = "Material",
+            id = 10,
+            weight = 50,
+            num = 5,
+        },
+    },
+}
+
+return data
+```
+
+注意：当嵌套字段只有一个元素时，会直接输出为对象而非数组。
 
 ## 项目结构
 

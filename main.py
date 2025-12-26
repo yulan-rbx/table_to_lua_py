@@ -22,6 +22,323 @@ class TableToLuaConverter:
         self.feishu_config = feishu_config
         self.feishu_api = FeishuAPI(feishu_config) if feishu_config else None
     
+    def _is_valid_value(self, val) -> bool:
+        """安全检查值是否有效（非空非NaN）"""
+        try:
+            if val is None:
+                return False
+            if isinstance(val, pd.Series):
+                return False  # Series 不是有效的单个值
+            return bool(pd.notna(val))
+        except (ValueError, TypeError):
+            return False
+    
+    def _looks_like_column_name(self, value: str) -> bool:
+        """检查一个字符串是否看起来像列名"""
+        if not value:
+            return False
+        # 列名通常是字母、数字、下划线组成
+        # 且不以数字开头（或者全是这类字符）
+        cleaned = value.replace('_', '').replace('-', '')
+        if cleaned.isalpha():
+            return True
+        if cleaned.isalnum() and not value[0].isdigit():
+            return True
+        return False
+    
+    def detect_nested_structure(self, df: pd.DataFrame) -> Dict[str, Any]:
+        """
+        检测表格中的嵌套结构
+        
+        嵌套结构的特征:
+        - 第一行可能包含主字段名和嵌套表名
+        - 嵌套表名下方的行包含子表的列名
+        - 数据行中，主字段只在第一行有值，嵌套表的数据在多行中
+        
+        返回结构信息字典
+        """
+        if df.empty or len(df) < 2:
+            return {'is_nested': False}
+        
+        columns = df.columns.tolist()
+        
+        # 检查第一行是否有子表头（即某些列的第一行是列名）
+        first_row = df.iloc[0]
+        
+        # 寻找可能的嵌套区域
+        nested_groups = {}
+        current_group = None
+        group_start_col = None
+        
+        for i, col in enumerate(columns):
+            col_str = str(col).strip()
+            first_val = first_row.iloc[i] if i < len(first_row) else None
+            
+            # 检查是否为嵌套表的开始（列名看起来像是一个组名）
+            # 判断条件：第一行的值看起来像是列名（非空字符串，不是数字）
+            if pd.notna(first_val) and isinstance(first_val, str) and first_val.strip():
+                first_val_str = first_val.strip()
+                # 检查是否像是一个子列名
+                if first_val_str.replace('_', '').isalpha() or first_val_str.replace('_', '').isalnum():
+                    if current_group is None:
+                        current_group = col_str
+                        group_start_col = i
+                        nested_groups[current_group] = {
+                            'start_col': i,
+                            'end_col': i,
+                            'sub_columns': [first_val_str]
+                        }
+                    elif current_group == col_str or (col_str == '' and current_group):
+                        # 继续当前嵌套组
+                        nested_groups[current_group]['end_col'] = i
+                        nested_groups[current_group]['sub_columns'].append(first_val_str)
+                else:
+                    current_group = None
+            elif current_group and (col_str == '' or col_str == current_group):
+                # 空列名，可能是嵌套组的延续
+                if pd.notna(first_val) and isinstance(first_val, str) and first_val.strip():
+                    first_val_str = first_val.strip()
+                    nested_groups[current_group]['end_col'] = i
+                    nested_groups[current_group]['sub_columns'].append(first_val_str)
+                else:
+                    current_group = None
+            else:
+                current_group = None
+        
+        if nested_groups:
+            return {'is_nested': True, 'nested_groups': nested_groups}
+        
+        return {'is_nested': False}
+    
+    def parse_nested_dataframe(self, df: pd.DataFrame) -> List[Dict[str, Any]]:
+        """
+        解析包含嵌套结构的DataFrame
+        
+        表格格式示例:
+        | id   | group_items |        |        |     |
+        | 1001 | item_type   | id     | weight | num |
+        |      | Equip       | 1      | 100    | 1   |
+        |      | Equip       | 2      | 100    | 1   |
+        
+        返回解析后的嵌套数据列表
+        """
+        if df.empty:
+            return []
+        
+        result = []
+        columns = df.columns.tolist()
+        
+        # 分析表头结构
+        # 查找主字段和嵌套字段
+        main_fields = []  # 主字段索引列表 [(字段名, 列索引)]
+        nested_fields = {}  # 嵌套字段 {字段名: {'cols': [列索引], 'sub_headers': [子列名]}}
+        
+        # 第一行包含子表头信息
+        first_row = df.iloc[0] if len(df) > 0 else None
+        
+        # 检测嵌套字段的逻辑:
+        # 1. 如果列名不为空且不是 "Unnamed:..." 或 None，则可能是主字段或嵌套字段的开始
+        # 2. 如果该列的第一行值看起来像列名（字符串且符合标识符格式），则这是嵌套字段
+        # 3. 后续的空列名列如果第一行有值，则属于同一个嵌套字段
+        
+        i = 0
+        current_nested_name = None
+        
+        while i < len(columns):
+            col_raw = columns[i]
+            col = str(col_raw).strip() if col_raw is not None else ''
+            first_val = first_row.iloc[i] if first_row is not None and i < len(first_row) else None
+            
+            # 检查是否是空列名（pandas 的 Unnamed: 或 飞书的 None，包括 None.1, None.2 等）
+            is_empty_col = (
+                col_raw is None or 
+                col == '' or 
+                col == 'None' or 
+                col.startswith('Unnamed:') or
+                col.startswith('None.')  # 处理 pandas 自动重命名的 None.1, None.2 等
+            )
+            
+            if is_empty_col:
+                # 这是一个空列名，检查是否属于前一个嵌套字段
+                if current_nested_name and self._is_valid_value(first_val):
+                    first_val_str = str(first_val).strip()
+                    if first_val_str:
+                        # 属于当前嵌套字段
+                        nested_fields[current_nested_name]['cols'].append(i)
+                        nested_fields[current_nested_name]['sub_headers'].append(first_val_str)
+                i += 1
+                continue
+            
+            # 非空列名
+            # 检查第一行的值是否像列名（表示这是嵌套字段的开始）
+            if self._is_valid_value(first_val) and isinstance(first_val, str) and first_val.strip():
+                first_val_str = first_val.strip()
+                # 检查是否像一个列名（字母数字下划线组合）
+                if self._looks_like_column_name(first_val_str):
+                    # 这是一个嵌套字段
+                    current_nested_name = col
+                    nested_fields[col] = {
+                        'cols': [i],
+                        'sub_headers': [first_val_str],
+                        'start_col': i
+                    }
+                    i += 1
+                    continue
+            
+            # 这是一个主字段
+            current_nested_name = None
+            main_fields.append((col, i))
+            i += 1
+        
+        # 如果没有嵌套字段，返回空（使用普通解析）
+        if not nested_fields:
+            return None
+        
+        # 解析数据行
+        # 逻辑：
+        # - 第一行（索引0）包含嵌套字段的子表头，这些已经在上面解析了
+        # - 从第一行开始遍历，找到主字段有值的行作为新记录的开始
+        # - 如果主字段有值的行，嵌套列的值是子表头（第一个记录）或数据（后续记录）
+        # - 需要检测每个记录的第一行是否是子表头行
+        
+        current_record = None
+        current_sub_headers = {}  # 当前记录的嵌套字段子表头
+        
+        for row_idx in range(len(df)):
+            row = df.iloc[row_idx]
+            
+            # 检查是否是新记录（主字段有值）
+            is_new_record = False
+            main_values = {}
+            for field_name, col_idx in main_fields:
+                val = row.iloc[col_idx]
+                if self._is_valid_value(val) and str(val).strip():
+                    is_new_record = True
+                    main_values[field_name] = val
+            
+            if is_new_record:
+                # 保存之前的记录
+                if current_record is not None:
+                    result.append(current_record)
+                
+                # 创建新记录
+                current_record = main_values.copy()
+                
+                # 初始化嵌套字段
+                for nested_name in nested_fields:
+                    current_record[nested_name] = []
+                
+                # 检查这一行的嵌套列是子表头还是数据
+                # 如果是子表头（看起来像列名），则更新当前记录的子表头
+                # 否则作为数据处理
+                for nested_name, nested_info in nested_fields.items():
+                    first_nested_val = row.iloc[nested_info['cols'][0]]
+                    if self._is_valid_value(first_nested_val) and isinstance(first_nested_val, str):
+                        if self._looks_like_column_name(first_nested_val.strip()):
+                            # 这是子表头行，更新子表头
+                            new_sub_headers = []
+                            for col_idx in nested_info['cols']:
+                                val = row.iloc[col_idx]
+                                if self._is_valid_value(val):
+                                    new_sub_headers.append(str(val).strip())
+                                else:
+                                    new_sub_headers.append(nested_info['sub_headers'][len(new_sub_headers)] if len(new_sub_headers) < len(nested_info['sub_headers']) else '')
+                            current_sub_headers[nested_name] = new_sub_headers
+                        else:
+                            # 这是数据行
+                            current_sub_headers[nested_name] = nested_info['sub_headers']
+                            # 添加数据
+                            nested_item = {}
+                            has_data = False
+                            sub_headers = current_sub_headers.get(nested_name, nested_info['sub_headers'])
+                            for idx, col_idx in enumerate(nested_info['cols']):
+                                sub_header = sub_headers[idx] if idx < len(sub_headers) else f'field_{idx}'
+                                val = row.iloc[col_idx]
+                                if self._is_valid_value(val):
+                                    nested_item[sub_header] = val
+                                    has_data = True
+                            if has_data:
+                                current_record[nested_name].append(nested_item)
+                    else:
+                        current_sub_headers[nested_name] = nested_info['sub_headers']
+            else:
+                # 继续添加嵌套数据到当前记录
+                if current_record is not None:
+                    for nested_name, nested_info in nested_fields.items():
+                        nested_item = {}
+                        has_data = False
+                        sub_headers = current_sub_headers.get(nested_name, nested_info['sub_headers'])
+                        
+                        for idx, col_idx in enumerate(nested_info['cols']):
+                            sub_header = sub_headers[idx] if idx < len(sub_headers) else f'field_{idx}'
+                            val = row.iloc[col_idx]
+                            if self._is_valid_value(val):
+                                nested_item[sub_header] = val
+                                has_data = True
+                        
+                        if has_data:
+                            current_record[nested_name].append(nested_item)
+        
+        # 保存最后一条记录
+        if current_record is not None:
+            result.append(current_record)
+        
+        return result
+    
+    def nested_data_to_lua_table(self, data: List[Dict[str, Any]], table_name: str = "data", 
+                                  indent: int = 0) -> str:
+        """将嵌套数据结构转换为Lua表格式"""
+        lua_lines = []
+        base_indent = "    " * indent
+        
+        if indent == 0:
+            lua_lines.append(f"-- 自动生成的Lua表，共 {len(data)} 行数据")
+            lua_lines.append(f"local {table_name} = {{")
+        
+        for item in data:
+            lua_lines.append(f"{base_indent}    {{")
+            for key, value in item.items():
+                clean_key = str(key).replace(' ', '_').replace('-', '_')
+                
+                if isinstance(value, list):
+                    # 嵌套数组
+                    if len(value) == 0:
+                        lua_lines.append(f"{base_indent}        {clean_key} = {{}},")
+                    elif len(value) == 1:
+                        # 单个元素，直接作为对象
+                        lua_lines.append(f"{base_indent}        {clean_key} = {{")
+                        for sub_key, sub_val in value[0].items():
+                            sub_clean_key = str(sub_key).replace(' ', '_').replace('-', '_')
+                            lua_value = self.convert_value_to_lua(sub_val)
+                            lua_lines.append(f"{base_indent}            {sub_clean_key} = {lua_value},")
+                        lua_lines.append(f"{base_indent}        }},")
+                    else:
+                        # 多个元素，作为数组
+                        lua_lines.append(f"{base_indent}        {clean_key} = {{")
+                        for sub_item in value:
+                            lua_lines.append(f"{base_indent}            {{")
+                            for sub_key, sub_val in sub_item.items():
+                                sub_clean_key = str(sub_key).replace(' ', '_').replace('-', '_')
+                                lua_value = self.convert_value_to_lua(sub_val)
+                                lua_lines.append(f"{base_indent}                {sub_clean_key} = {lua_value},")
+                            lua_lines.append(f"{base_indent}            }},")
+                        lua_lines.append(f"{base_indent}        }},")
+                else:
+                    lua_value = self.convert_value_to_lua(value)
+                    if clean_key.isidentifier() and not clean_key[0].isdigit():
+                        lua_lines.append(f"{base_indent}        {clean_key} = {lua_value},")
+                    else:
+                        lua_lines.append(f'{base_indent}        ["{clean_key}"] = {lua_value},')
+            
+            lua_lines.append(f"{base_indent}    }},")
+        
+        if indent == 0:
+            lua_lines.append("}")
+            lua_lines.append("")
+            lua_lines.append(f"return {table_name}")
+        
+        return '\n'.join(lua_lines)
+    
     def read_table(self, file_path: str, sheet_name: str = None) -> pd.DataFrame:
         """读取表格文件或飞书在线表格"""
         # 检查是否为飞书表格URL
@@ -107,8 +424,16 @@ class TableToLuaConverter:
     
     def dataframe_to_lua_table(self, df: pd.DataFrame, table_name: str = "data", 
                               use_first_row_as_keys: bool = True, 
-                              index_based: bool = False) -> str:
+                              index_based: bool = False,
+                              nested_mode: bool = False) -> str:
         """将DataFrame转换为Lua表格式"""
+        
+        # 如果启用嵌套模式，尝试解析嵌套结构
+        if nested_mode:
+            nested_data = self.parse_nested_dataframe(df)
+            if nested_data is not None:
+                return self.nested_data_to_lua_table(nested_data, table_name)
+        
         lua_lines = []
         
         # 表头注释
@@ -156,14 +481,15 @@ class TableToLuaConverter:
     def convert_file(self, input_file: str, output_file: str = None, 
                     table_name: str = "data", sheet_name: str = None,
                     use_first_row_as_keys: bool = True, 
-                    index_based: bool = False) -> str:
+                    index_based: bool = False,
+                    nested_mode: bool = False) -> str:
         """转换文件"""
         # 读取表格
         df = self.read_table(input_file, sheet_name)
         
         # 转换为Lua
         lua_content = self.dataframe_to_lua_table(
-            df, table_name, use_first_row_as_keys, index_based
+            df, table_name, use_first_row_as_keys, index_based, nested_mode
         )
         
         # 输出文件路径
@@ -250,12 +576,13 @@ def list_configs(config_file):
 @click.option('-r', '--range', default='A:Z', help='数据范围 (默认: A:Z, 例如: A:Z 或 A1:C100)')
 @click.option('--no-keys', is_flag=True, help='不使用列名作为键，使用数字索引')
 @click.option('--index-based', is_flag=True, help='生成基于索引的数组格式')
+@click.option('--nested', is_flag=True, help='启用嵌套结构解析模式')
 @click.option('--preview', is_flag=True, help='预览转换结果而不保存文件')
 @click.option('--feishu-app-id', help='飞书应用ID (用于读取飞书表格)')
 @click.option('--feishu-app-secret', help='飞书应用密钥 (用于读取飞书表格)')
 @click.option('--config-file', default='feishu_configs.json', help='飞书配置文件路径 (默认: feishu_configs.json)')
 @click.option('--config-name', default='default', help='使用的配置名称 (默认: default)')
-def convert(input_file, output, table_name, sheet, range, no_keys, index_based, preview, feishu_app_id, feishu_app_secret, config_file, config_name):
+def convert(input_file, output, table_name, sheet, range, no_keys, index_based, nested, preview, feishu_app_id, feishu_app_secret, config_file, config_name):
     """
     表格到Lua转换工具
     
@@ -266,6 +593,9 @@ def convert(input_file, output, table_name, sheet, range, no_keys, index_based, 
         # 本地文件
         python main.py convert data.csv
         python main.py convert data.xlsx -s Sheet1 -t config
+        
+        # 嵌套结构模式
+        python main.py convert nested_data.csv --nested
         
         # 飞书表格
         python main.py convert "https://sample.feishu.cn/sheets/shtcngNygNfuqhxTBf588jabcef" \\
@@ -309,7 +639,7 @@ def convert(input_file, output, table_name, sheet, range, no_keys, index_based, 
                 # 本地文件
                 df = converter.read_table(input_file, sheet)
             lua_content = converter.dataframe_to_lua_table(
-                df, table_name, not no_keys, index_based
+                df, table_name, not no_keys, index_based, nested
             )
             click.echo("预览转换结果:")
             click.echo("-" * 50)
@@ -322,7 +652,7 @@ def convert(input_file, output, table_name, sheet, range, no_keys, index_based, 
                 if not output:
                     output = f"{table_name}.lua"
                 lua_content = converter.dataframe_to_lua_table(
-                    df, table_name, not no_keys, index_based
+                    df, table_name, not no_keys, index_based, nested
                 )
                 with open(output, 'w', encoding='utf-8') as f:
                     f.write(lua_content)
@@ -330,7 +660,7 @@ def convert(input_file, output, table_name, sheet, range, no_keys, index_based, 
             else:
                 # 本地文件转换
                 output_file = converter.convert_file(
-                    input_file, output, table_name, sheet, not no_keys, index_based
+                    input_file, output, table_name, sheet, not no_keys, index_based, nested
                 )
             click.echo(f"✅ 转换完成!")
             click.echo(f"📁 输入文件: {input_file}")

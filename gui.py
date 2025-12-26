@@ -27,6 +27,7 @@ class TableToLuaGUI:
         self.sheet_name = tk.StringVar()
         self.use_keys = tk.BooleanVar(value=True)
         self.index_based = tk.BooleanVar(value=False)
+        self.nested_mode = tk.BooleanVar(value=False)
         
         # 飞书相关变量
         self.input_type = tk.StringVar(value="file")  # "file" 或 "feishu"
@@ -235,11 +236,15 @@ class TableToLuaGUI:
                        variable=self.use_keys).grid(row=0, column=0, sticky=tk.W, padx=(0, 20))
         
         ttk.Checkbutton(format_frame, text="生成数组格式", 
-                       variable=self.index_based).grid(row=0, column=1, sticky=tk.W)
+                       variable=self.index_based).grid(row=0, column=1, sticky=tk.W, padx=(0, 20))
+        
+        ttk.Checkbutton(format_frame, text="嵌套结构模式", 
+                       variable=self.nested_mode).grid(row=0, column=2, sticky=tk.W)
         
         # 说明文本
         help_text = ("• 使用列名作为键: 生成 {name = \"值\"} 格式\n"
-                    "• 生成数组格式: 生成 {\"值1\", \"值2\"} 格式")
+                    "• 生成数组格式: 生成 {\"值1\", \"值2\"} 格式\n"
+                    "• 嵌套结构模式: 支持多级表头的嵌套表格结构")
         help_label = ttk.Label(format_frame, text=help_text, foreground="gray", font=('Arial', 9))
         help_label.grid(row=1, column=0, columnspan=2, sticky=tk.W, pady=(5, 0))
         
@@ -541,7 +546,8 @@ class TableToLuaGUI:
                 df, 
                 self.table_name.get().strip(),
                 self.use_keys.get(),
-                self.index_based.get()
+                self.index_based.get(),
+                self.nested_mode.get()
             )
             
             # 显示预览
@@ -589,7 +595,8 @@ class TableToLuaGUI:
                 df, 
                 self.table_name.get().strip(),
                 self.use_keys.get(),
-                self.index_based.get()
+                self.index_based.get(),
+                self.nested_mode.get()
             )
             
             # 保存文件
@@ -620,6 +627,7 @@ class TableToLuaGUI:
         self.feishu_range.set("A:Z")
         self.use_keys.set(True)
         self.index_based.set(False)
+        self.nested_mode.set(False)
         self.preview_text.delete(1.0, tk.END)
         self.update_status("已清空所有输入")
     
