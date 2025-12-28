@@ -6,6 +6,9 @@ dist/
 release/
 wheels/
 *.egg-info
+TableToLuaConverter-CLI.spec
+TableToLuaConverter-GUI.spec
+
 
 feishu_configs.json
 
