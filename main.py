@@ -76,7 +76,7 @@ class TableToLuaConverter:
             
             # 检查是否为嵌套表的开始（列名看起来像是一个组名）
             # 判断条件：第一行的值看起来像是列名（非空字符串，不是数字）
-            if pd.notna(first_val) and isinstance(first_val, str) and first_val.strip():
+            if not isinstance(first_val, pd.Series) and pd.notna(first_val) and isinstance(first_val, str) and first_val.strip():
                 first_val_str = first_val.strip()
                 # 检查是否像是一个子列名
                 if first_val_str.replace('_', '').isalpha() or first_val_str.replace('_', '').isalnum():
@@ -96,7 +96,7 @@ class TableToLuaConverter:
                     current_group = None
             elif current_group and (col_str == '' or col_str == current_group):
                 # 空列名，可能是嵌套组的延续
-                if pd.notna(first_val) and isinstance(first_val, str) and first_val.strip():
+                if not isinstance(first_val, pd.Series) and pd.notna(first_val) and isinstance(first_val, str) and first_val.strip():
                     first_val_str = first_val.strip()
                     nested_groups[current_group]['end_col'] = i
                     nested_groups[current_group]['sub_columns'].append(first_val_str)
@@ -171,7 +171,7 @@ class TableToLuaConverter:
             
             # 非空列名
             # 检查第一行的值是否像列名（表示这是嵌套字段的开始）
-            if self._is_valid_value(first_val) and isinstance(first_val, str) and first_val.strip():
+            if not isinstance(first_val, pd.Series) and self._is_valid_value(first_val) and isinstance(first_val, str) and first_val.strip():
                 first_val_str = first_val.strip()
                 # 检查是否像一个列名（字母数字下划线组合）
                 if self._looks_like_column_name(first_val_str):
@@ -233,7 +233,7 @@ class TableToLuaConverter:
                 # 否则作为数据处理
                 for nested_name, nested_info in nested_fields.items():
                     first_nested_val = row.iloc[nested_info['cols'][0]]
-                    if self._is_valid_value(first_nested_val) and isinstance(first_nested_val, str):
+                    if not isinstance(first_nested_val, pd.Series) and self._is_valid_value(first_nested_val) and isinstance(first_nested_val, str):
                         if self._looks_like_column_name(first_nested_val.strip()):
                             # 这是子表头行，更新子表头
                             new_sub_headers = []
