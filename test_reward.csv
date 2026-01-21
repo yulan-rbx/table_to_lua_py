@@ -1,0 +1,10 @@
+id,text,add,guid_tag,guid_target,reward,,,ca
+1,Load Screen,界面加载完成,Special,0,reward_type,reward_id,reward_value,
+,,,,,None,Gold,50,
+2,Get your first weapon,从宝箱处获取新手武器,Special,0,reward_type,reward_id,reward_value,
+,,,,,Eco,Gold,50,
+3,Equip your weapon,装备新手武器,Special,0,reward_type,reward_id,reward_value,
+,,,,,Eco,Gold,50,
+4,Kill a Slime,杀一个史莱姆,"Kill,Normal,1001",1,reward_type,reward_id,reward_value,
+,,,,,Item,10001,1,
+5,Learn your first skill,学习第一个技能,Special,0,reward_type,reward_id,reward_value,

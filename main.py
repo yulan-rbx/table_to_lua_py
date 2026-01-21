@@ -34,16 +34,44 @@ class TableToLuaConverter:
             return False
     
     def _looks_like_column_name(self, value: str) -> bool:
-        """检查一个字符串是否看起来像列名"""
+        """检查一个字符串是否看起来像列名
+        
+        列名的特征：
+        1. 包含下划线（如 reward_type, item_id）
+        2. 或者是全小写的蛇形命名
+        3. 排除常见的单词数据值
+        """
         if not value:
             return False
-        # 列名通常是字母、数字、下划线组成
-        # 且不以数字开头（或者全是这类字符）
+        
+        # 常见的数据值，不应该被认为是列名
+        common_data_values = {
+            'none', 'null', 'true', 'false', 'yes', 'no',
+            'gold', 'silver', 'item', 'equip', 'material', 'eco',
+            'special', 'normal', 'rare', 'epic', 'legendary',
+            'kill', 'collect', 'talk', 'visit', 'buy', 'sell',
+            'success', 'failed', 'pending', 'active', 'inactive',
+        }
+        
+        if value.lower() in common_data_values:
+            return False
+        
+        # 如果包含下划线，很可能是列名（如 reward_type）
+        if '_' in value:
+            cleaned = value.replace('_', '')
+            if cleaned.isalnum():
+                return True
+        
+        # 如果是纯字母且长度较短，不太可能是列名
+        # 除非包含下划线
         cleaned = value.replace('_', '').replace('-', '')
-        if cleaned.isalpha():
-            return True
+        if cleaned.isalpha() and len(value) <= 6:
+            return False
+            
+        # 其他情况：字母数字下划线组合且不以数字开头
         if cleaned.isalnum() and not value[0].isdigit():
-            return True
+            return '_' in value  # 只有包含下划线才认为是列名
+        
         return False
     
     def detect_nested_structure(self, df: pd.DataFrame) -> Dict[str, Any]:
@@ -136,9 +164,21 @@ class TableToLuaConverter:
         # 第一行包含子表头信息
         first_row = df.iloc[0] if len(df) > 0 else None
         
+        # 辅助函数：检查列名是否为空
+        def is_empty_column_name(col_raw):
+            if col_raw is None:
+                return True
+            col = str(col_raw).strip()
+            return (
+                col == '' or 
+                col == 'None' or 
+                col.startswith('Unnamed:') or
+                col.startswith('None.')  # 处理 pandas 自动重命名的 None.1, None.2 等
+            )
+        
         # 检测嵌套字段的逻辑:
-        # 1. 如果列名不为空且不是 "Unnamed:..." 或 None，则可能是主字段或嵌套字段的开始
-        # 2. 如果该列的第一行值看起来像列名（字符串且符合标识符格式），则这是嵌套字段
+        # 1. 如果列名不为空且后面紧跟着空列名列（Unnamed:...），则这是嵌套字段的开始
+        # 2. 嵌套字段的第一行值应该看起来像列名（字符串且符合标识符格式）
         # 3. 后续的空列名列如果第一行有值，则属于同一个嵌套字段
         
         i = 0
@@ -149,14 +189,7 @@ class TableToLuaConverter:
             col = str(col_raw).strip() if col_raw is not None else ''
             first_val = first_row.iloc[i] if first_row is not None and i < len(first_row) else None
             
-            # 检查是否是空列名（pandas 的 Unnamed: 或 飞书的 None，包括 None.1, None.2 等）
-            is_empty_col = (
-                col_raw is None or 
-                col == '' or 
-                col == 'None' or 
-                col.startswith('Unnamed:') or
-                col.startswith('None.')  # 处理 pandas 自动重命名的 None.1, None.2 等
-            )
+            is_empty_col = is_empty_column_name(col_raw)
             
             if is_empty_col:
                 # 这是一个空列名，检查是否属于前一个嵌套字段
@@ -166,12 +199,25 @@ class TableToLuaConverter:
                         # 属于当前嵌套字段
                         nested_fields[current_nested_name]['cols'].append(i)
                         nested_fields[current_nested_name]['sub_headers'].append(first_val_str)
+                else:
+                    # 空列名但不属于嵌套字段，重置当前嵌套
+                    current_nested_name = None
                 i += 1
                 continue
             
             # 非空列名
+            # 关键改进：只有当后面紧跟着空列名列时，才判断为嵌套字段的开始
+            # 先向前看检查下一列是否为空列名
+            next_col_is_empty = False
+            if i + 1 < len(columns):
+                next_col_is_empty = is_empty_column_name(columns[i + 1])
+            
             # 检查第一行的值是否像列名（表示这是嵌套字段的开始）
-            if not isinstance(first_val, pd.Series) and self._is_valid_value(first_val) and isinstance(first_val, str) and first_val.strip():
+            # 必须同时满足：1. 第一行值像列名  2. 下一列是空列名
+            if (next_col_is_empty and 
+                not isinstance(first_val, pd.Series) and 
+                self._is_valid_value(first_val) and 
+                isinstance(first_val, str) and first_val.strip()):
                 first_val_str = first_val.strip()
                 # 检查是否像一个列名（字母数字下划线组合）
                 if self._looks_like_column_name(first_val_str):
@@ -358,9 +404,11 @@ class TableToLuaConverter:
         try:
             if file_ext == '.csv':
                 # 尝试不同的编码
+                # 使用 keep_default_na=False 保留 "None" 等字符串值不被解析为 NaN
+                # 只把空字符串视为 NaN
                 for encoding in ['utf-8', 'gbk', 'gb2312', 'utf-8-sig']:
                     try:
-                        df = pd.read_csv(file_path, encoding=encoding)
+                        df = pd.read_csv(file_path, encoding=encoding, keep_default_na=False, na_values=[''])
                         break
                     except UnicodeDecodeError:
                         continue
