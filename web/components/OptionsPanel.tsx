@@ -57,6 +57,36 @@ export default function OptionsPanel({ options, onChange }: Props) {
         />
         嵌套结构模式（多级表头自动解析）
       </label>
+
+      <div className="flex items-center gap-4">
+        <div className="text-xs text-zinc-400">
+          缩进
+          <div className="mt-1 flex gap-2">
+            {([2, 4] as const).map((w) => (
+              <button
+                key={w}
+                onClick={() => onChange({ ...options, indent_width: w })}
+                className={`rounded-md px-3 py-1.5 text-xs ${
+                  options.indent_width === w
+                    ? 'bg-emerald-600 text-white'
+                    : 'bg-zinc-700 text-zinc-300 hover:bg-zinc-600'
+                }`}
+              >
+                {w} 空格
+              </button>
+            ))}
+          </div>
+        </div>
+        <label className="mt-4 flex items-center gap-2 text-xs text-zinc-400">
+          <input
+            type="checkbox"
+            checked={options.header_comment}
+            onChange={(e) => onChange({ ...options, header_comment: e.target.checked })}
+            className="accent-emerald-600"
+          />
+          输出头部注释
+        </label>
+      </div>
     </section>
   );
 }

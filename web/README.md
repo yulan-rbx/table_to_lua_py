@@ -8,6 +8,8 @@ Python 版（仓库根目录 `main.py` / `gui.py`）的网页重构，可部署�
 - **数据源**：上传 CSV（自动检测 UTF-8 / GBK 编码）、Excel（.xlsx/.xls，支持多工作表）、粘贴 CSV 文本、飞书在线表格 URL
 - **输出格式**：键值对（列名作键）、紧凑数组、数字索引，三种格式与 Python 版逐字符一致
 - **嵌套结构模式**：自动识别多级表头（主字段 + 子表），规则与 Python 版一致
+- **数据预览**：导入后表格显示前 50 行；嵌套模式下高亮主字段（绿）/ 嵌套字段（蓝）及子表头，重复表头行淡化标注
+- **格式化选项**：缩进宽度（2 / 4 空格）、头部注释开关（默认值与 Python 版输出一致）
 - **实时预览**：选项变更即时重算，一键复制 / 下载 .lua
 - **配置管理**：多套飞书配置（App ID / Secret）+ 转换选项，保存在浏览器 localStorage，支持导出 / 导入 JSON
   - 「仅导出飞书配置」产出的 JSON 与 Python 版 `feishu_configs.json` 格式一致，可直接给 CLI 用（`python main.py list-configs --config-file xxx.json`）
@@ -34,16 +36,21 @@ npm test           # vitest：与 Python 版输出逐字符对照（tests/baseli
 npm run build      # 生产构建
 ```
 
-基准文件 `tests/baselines/*.lua` 由 Python 版生成（保证两版输出一致）：
+基准文件 `tests/baselines/*.lua` 由 Python 版生成（保证两版输出一致）。
+修改转换逻辑后在**仓库根目录**重新生成：
 
 ```bash
-cd .. && uv run python -c "
-from main import TableToLuaConverter
-c = TableToLuaConverter()
-df = c.read_table('example_data.csv')
-print(c.dataframe_to_lua_table(df, 'data', True, False, False))
-"
+uv run python web/tests/generate-baselines.py
 ```
+
+注意基准文件无尾随换行（脚本用 `write_text` 而非 `print`）。
+
+## 嵌套结构模式的格式约定
+
+- **首行（第 0 行数据）必须是子表头行**：嵌套字段的子表头在首行一次性确定，全表生效
+- 后续行只有当嵌套区**与首行子表头逐位精确匹配**（第一格必须相等，其余非空格逐位相等）才被视为重复表头行并跳过，其余一律当数据——不再依赖词表/启发式猜测
+- **不支持记录间动态变更子表头**（旧版的启发式行为已移除，因其与数据行本质上不可区分）
+- 嵌套字段统一输出为数组：单元素也包一层 `{ { ... } }`，保证同字段类型一致
 
 ## 部署到 Vercel
 

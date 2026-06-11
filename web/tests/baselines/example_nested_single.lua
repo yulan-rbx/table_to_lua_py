@@ -3,10 +3,12 @@ local data = {
     {
         id = 1001,
         group_items = {
-            item_type = "Equip",
-            id = 1,
-            weight = 100,
-            num = 1,
+            {
+                item_type = "Equip",
+                id = 1,
+                weight = 100,
+                num = 1,
+            },
         },
     },
 }

@@ -7,9 +7,11 @@ local data = {
         guid_tag = "Special",
         guid_target = 0,
         reward = {
-            reward_type = "None",
-            reward_id = "Gold",
-            reward_value = 50,
+            {
+                reward_type = "None",
+                reward_id = "Gold",
+                reward_value = 50,
+            },
         },
     },
     {
@@ -19,9 +21,11 @@ local data = {
         guid_tag = "Special",
         guid_target = 0,
         reward = {
-            reward_type = "Eco",
-            reward_id = "Gold",
-            reward_value = 50,
+            {
+                reward_type = "Eco",
+                reward_id = "Gold",
+                reward_value = 50,
+            },
         },
     },
     {
@@ -31,9 +35,11 @@ local data = {
         guid_tag = "Special",
         guid_target = 0,
         reward = {
-            reward_type = "Eco",
-            reward_id = "Gold",
-            reward_value = 50,
+            {
+                reward_type = "Eco",
+                reward_id = "Gold",
+                reward_value = 50,
+            },
         },
     },
     {
@@ -43,9 +49,11 @@ local data = {
         guid_tag = "Kill,Normal,1001",
         guid_target = 1,
         reward = {
-            reward_type = "Item",
-            reward_id = 10001,
-            reward_value = 1,
+            {
+                reward_type = "Item",
+                reward_id = 10001,
+                reward_value = 1,
+            },
         },
     },
     {

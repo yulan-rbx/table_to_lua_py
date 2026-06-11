@@ -16,6 +16,8 @@ export interface AppOptions {
   table_name: string;
   format: OutputFormat;
   nested_mode: boolean;
+  indent_width: 2 | 4;
+  header_comment: boolean;
   feishu_range: string;
   active_config: string;
 }
@@ -24,6 +26,8 @@ export const DEFAULT_OPTIONS: AppOptions = {
   table_name: 'data',
   format: 'keys',
   nested_mode: false,
+  indent_width: 4,
+  header_comment: true,
   feishu_range: 'A:Z',
   active_config: 'default',
 };

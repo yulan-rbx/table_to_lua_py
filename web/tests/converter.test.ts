@@ -4,12 +4,22 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseCsvText, decodeCsvBuffer } from '../lib/csv';
-import { dataframeToLuaTable } from '../lib/converter';
+import {
+  analyzeColumnStructure,
+  dataframeToLuaTable,
+  isRepeatedHeaderRow,
+  isSubHeaderToken,
+} from '../lib/converter';
 
 const ROOT = join(__dirname, '..', '..');
 const BASELINES = join(__dirname, 'baselines');
 
-function convertCsv(csvName: string, nestedMode: boolean, tableName = 'data'): string {
+function convertCsv(
+  csvName: string,
+  nestedMode: boolean,
+  tableName = 'data',
+  fmt: { indentWidth?: number; headerComment?: boolean } = {}
+): string {
   const buf = readFileSync(join(ROOT, csvName));
   const text = decodeCsvBuffer(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
   const df = parseCsvText(text);
@@ -18,6 +28,7 @@ function convertCsv(csvName: string, nestedMode: boolean, tableName = 'data'): s
     useFirstRowAsKeys: true,
     indexBased: false,
     nestedMode,
+    ...fmt,
   });
 }
 
@@ -34,7 +45,7 @@ describe('与 Python 版输出逐字符一致', () => {
     expect(convertCsv('example_nested.csv', true)).toBe(readBaseline('example_nested.lua'));
   });
 
-  it('example_nested_single.csv（单元素嵌套平铺为对象）', () => {
+  it('example_nested_single.csv（单元素嵌套保持数组）', () => {
     expect(convertCsv('example_nested_single.csv', true)).toBe(
       readBaseline('example_nested_single.lua')
     );
@@ -46,5 +57,66 @@ describe('与 Python 版输出逐字符一致', () => {
 
   it('test_weapon.csv（管道分隔字符串 + 空值）', () => {
     expect(convertCsv('test_weapon.csv', true)).toBe(readBaseline('test_weapon.lua'));
+  });
+});
+
+describe('格式化选项（默认值与基准一致，非默认改变输出）', () => {
+  it('indentWidth: 2 输出 2 空格缩进', () => {
+    const out = convertCsv('example_data.csv', false, 'data', { indentWidth: 2 });
+    expect(out).toContain('\n  {');
+    expect(out).not.toContain('\n    {');
+  });
+
+  it('headerComment: false 不输出头部注释', () => {
+    const out = convertCsv('example_data.csv', false, 'data', { headerComment: false });
+    expect(out.startsWith('local data = {')).toBe(true);
+  });
+
+  it('嵌套模式同样响应格式化选项', () => {
+    const out = convertCsv('example_nested.csv', true, 'data', { indentWidth: 2, headerComment: false });
+    expect(out.startsWith('local data = {')).toBe(true);
+    expect(out).toContain('\n  {');
+  });
+});
+
+describe('子表头判定（确定性规则）', () => {
+  it('短纯字母（type/id）可作为子表头', () => {
+    expect(isSubHeaderToken('type')).toBe(true);
+    expect(isSubHeaderToken('id')).toBe(true);
+    expect(isSubHeaderToken('reward_type')).toBe(true);
+  });
+
+  it('纯数字或含特殊符号的值不是子表头', () => {
+    expect(isSubHeaderToken('123')).toBe(false);
+    expect(isSubHeaderToken('a b')).toBe(false);
+    expect(isSubHeaderToken('')).toBe(false);
+  });
+
+  it('数据值含下划线（reward_id）不被误判为重复表头行', () => {
+    const info = { name: 'reward', cols: [1, 2, 3], subHeaders: ['reward_type', 'reward_id', 'reward_value'] };
+    // 数据行：第一格 reward_id 含下划线，但不等于首个子表头 reward_type
+    expect(isRepeatedHeaderRow([null, 'reward_id', 'Gold', 50], info)).toBe(false);
+    // 真正的重复表头行：逐位精确匹配
+    expect(isRepeatedHeaderRow([null, 'reward_type', 'reward_id', 'reward_value'], info)).toBe(true);
+    // 表头行尾部留空也算重复表头行（空格容忍）
+    expect(isRepeatedHeaderRow([null, 'reward_type', null, null], info)).toBe(true);
+    // 非空但不匹配则是数据行
+    expect(isRepeatedHeaderRow([null, 'reward_type', 'Gold', 50], info)).toBe(false);
+  });
+
+  it('短子表头（type/id）的嵌套列结构能被识别', () => {
+    const df = {
+      columns: ['id', 'items', '', ''],
+      rows: [
+        [1001, 'type', 'num', 'tag'],
+        [null, 'Equip', 1, 'a'],
+      ],
+    };
+    const structure = analyzeColumnStructure(df);
+    expect(structure).not.toBeNull();
+    expect(structure!.mainFields).toEqual([{ name: 'id', col: 0 }]);
+    expect(structure!.nestedFields).toEqual([
+      { name: 'items', cols: [1, 2, 3], subHeaders: ['type', 'num', 'tag'] },
+    ]);
   });
 });

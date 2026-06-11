@@ -8,11 +8,18 @@ export interface ConvertOptions {
   useFirstRowAsKeys: boolean;
   indexBased: boolean;
   nestedMode: boolean;
+  /** 缩进宽度（空格数），默认 4 —— 默认值下输出与 Python 基准逐字符一致 */
+  indentWidth?: number;
+  /** 是否输出头部注释行，默认 true */
+  headerComment?: boolean;
 }
 
-// 对应 Python 的 isalnum/isalpha/isdigit/isidentifier（均允许 Unicode 字母）
-const RE_ALNUM = /^[\p{L}\p{N}]+$/u;
-const RE_ALPHA = /^\p{L}+$/u;
+export interface FormatOptions {
+  indentWidth?: number;
+  headerComment?: boolean;
+}
+
+// 对应 Python 的 isdigit/isidentifier（均允许 Unicode 字母）
 const RE_DIGIT = /^\p{Nd}/u;
 const RE_IDENTIFIER = /^[\p{L}_][\p{L}\p{N}_]*$/u;
 // 数字字符串模式，与 Python re.fullmatch 一致
@@ -31,32 +38,28 @@ export function isValidValue(val: Cell | undefined): val is string | number | bo
   return true;
 }
 
-export function looksLikeColumnName(value: string): boolean {
+/** 检查字符串是否可作为子表头名（标识符：字母/下划线开头，字母数字下划线组成） */
+export function isSubHeaderToken(value: string): boolean {
   if (!value) return false;
+  return RE_IDENTIFIER.test(value);
+}
 
-  const commonDataValues = new Set([
-    'none', 'null', 'true', 'false', 'yes', 'no',
-    'gold', 'silver', 'item', 'equip', 'material', 'eco',
-    'special', 'normal', 'rare', 'epic', 'legendary',
-    'kill', 'collect', 'talk', 'visit', 'buy', 'sell',
-    'success', 'failed', 'pending', 'active', 'inactive',
-  ]);
-
-  if (commonDataValues.has(value.toLowerCase())) return false;
-
-  if (value.includes('_')) {
-    const cleaned = value.replaceAll('_', '');
-    if (RE_ALNUM.test(cleaned)) return true;
+/**
+ * 判断该行的嵌套区是否为重复的子表头行。
+ * 子表头在首行一次性确定；后续行只有当第一格精确等于首个子表头名、
+ * 且其余非空格逐位匹配时才视为重复表头行，否则一律当数据。
+ */
+export function isRepeatedHeaderRow(row: Cell[], info: NestedFieldInfo): boolean {
+  const first = row[info.cols[0]];
+  if (!isValidValue(first) || typeof first !== 'string') return false;
+  if (first.trim() !== info.subHeaders[0]) return false;
+  for (let idx = 1; idx < info.cols.length; idx++) {
+    const val = row[info.cols[idx]];
+    if (!isValidValue(val)) continue; // 空格容忍：表头行尾部可留空
+    const expected = idx < info.subHeaders.length ? info.subHeaders[idx] : '';
+    if (String(val).trim() !== expected) return false;
   }
-
-  const cleaned = value.replaceAll('_', '').replaceAll('-', '');
-  if (RE_ALPHA.test(cleaned) && value.length <= 6) return false;
-
-  if (RE_ALNUM.test(cleaned) && !RE_DIGIT.test(value)) {
-    return value.includes('_');
-  }
-
-  return false;
+  return true;
 }
 
 export function isEmptyColumnName(colRaw: Cell | undefined): boolean {
@@ -106,19 +109,27 @@ function keyValueLine(indent: string, key: string, luaValue: string): string {
 
 export type NestedRecord = Map<string, Cell | Map<string, Cell>[]>;
 
-/** 移植 parse_nested_dataframe：返回 null 表示无嵌套结构（走普通解析） */
-export function parseNestedDataframe(df: DataFrame): NestedRecord[] | null {
-  if (df.rows.length === 0) return [];
+export interface NestedFieldInfo {
+  name: string;
+  cols: number[];
+  subHeaders: string[];
+}
 
-  const result: NestedRecord[] = [];
+export interface ColumnStructure {
+  mainFields: { name: string; col: number }[];
+  nestedFields: NestedFieldInfo[];
+}
+
+/** 分析列结构：识别主字段与嵌套字段（子表头在首行一次性确定）。返回 null 表示无嵌套结构 */
+export function analyzeColumnStructure(df: DataFrame): ColumnStructure | null {
   const columns = df.columns;
   const firstRow: Cell[] | null = df.rows.length > 0 ? df.rows[0] : null;
 
-  const mainFields: [string, number][] = [];
-  const nestedFields = new Map<string, { cols: number[]; subHeaders: string[] }>();
+  const mainFields: { name: string; col: number }[] = [];
+  const nestedFields: NestedFieldInfo[] = [];
 
   let i = 0;
-  let currentNestedName: string | null = null;
+  let currentNested: NestedFieldInfo | null = null;
 
   while (i < columns.length) {
     const colRaw = columns[i];
@@ -126,15 +137,14 @@ export function parseNestedDataframe(df: DataFrame): NestedRecord[] | null {
     const firstVal = firstRow && i < firstRow.length ? firstRow[i] : null;
 
     if (isEmptyColumnName(colRaw)) {
-      if (currentNestedName && isValidValue(firstVal)) {
+      if (currentNested && isValidValue(firstVal)) {
         const firstValStr = String(firstVal).trim();
         if (firstValStr) {
-          const nf = nestedFields.get(currentNestedName)!;
-          nf.cols.push(i);
-          nf.subHeaders.push(firstValStr);
+          currentNested.cols.push(i);
+          currentNested.subHeaders.push(firstValStr);
         }
       } else {
-        currentNestedName = null;
+        currentNested = null;
       }
       i += 1;
       continue;
@@ -144,28 +154,54 @@ export function parseNestedDataframe(df: DataFrame): NestedRecord[] | null {
 
     if (nextColIsEmpty && isValidValue(firstVal) && typeof firstVal === 'string' && firstVal.trim()) {
       const firstValStr = firstVal.trim();
-      if (looksLikeColumnName(firstValStr)) {
-        currentNestedName = col;
-        nestedFields.set(col, { cols: [i], subHeaders: [firstValStr] });
+      if (isSubHeaderToken(firstValStr)) {
+        currentNested = { name: col, cols: [i], subHeaders: [firstValStr] };
+        nestedFields.push(currentNested);
         i += 1;
         continue;
       }
     }
 
-    currentNestedName = null;
-    mainFields.push([col, i]);
+    currentNested = null;
+    mainFields.push({ name: col, col: i });
     i += 1;
   }
 
-  if (nestedFields.size === 0) return null;
+  if (nestedFields.length === 0) return null;
+  return { mainFields, nestedFields };
+}
 
+/** 移植 parse_nested_dataframe：返回 null 表示无嵌套结构（走普通解析） */
+export function parseNestedDataframe(df: DataFrame): NestedRecord[] | null {
+  if (df.rows.length === 0) return [];
+
+  const structure = analyzeColumnStructure(df);
+  if (structure === null) return null;
+  const { mainFields, nestedFields } = structure;
+
+  const result: NestedRecord[] = [];
   let currentRecord: NestedRecord | null = null;
-  const currentSubHeaders = new Map<string, string[]>();
+
+  const collectNestedItem = (record: NestedRecord, row: Cell[], info: NestedFieldInfo) => {
+    const nestedItem = new Map<string, Cell>();
+    let hasData = false;
+    info.cols.forEach((colIdx, idx) => {
+      const subHeader = idx < info.subHeaders.length ? info.subHeaders[idx] : `field_${idx}`;
+      const val = row[colIdx];
+      if (isValidValue(val)) {
+        nestedItem.set(subHeader, val);
+        hasData = true;
+      }
+    });
+    if (hasData) {
+      (record.get(info.name) as Map<string, Cell>[]).push(nestedItem);
+    }
+  };
 
   for (const row of df.rows) {
     let isNewRecord = false;
     const mainValues = new Map<string, Cell>();
-    for (const [fieldName, colIdx] of mainFields) {
+    for (const { name: fieldName, col: colIdx } of mainFields) {
       const val = row[colIdx];
       if (isValidValue(val) && String(val).trim()) {
         isNewRecord = true;
@@ -173,61 +209,19 @@ export function parseNestedDataframe(df: DataFrame): NestedRecord[] | null {
       }
     }
 
-    const collectNestedItem = (record: NestedRecord, nestedName: string, info: { cols: number[]; subHeaders: string[] }) => {
-      const nestedItem = new Map<string, Cell>();
-      let hasData = false;
-      const subHeaders = currentSubHeaders.get(nestedName) ?? info.subHeaders;
-      info.cols.forEach((colIdx, idx) => {
-        const subHeader = idx < subHeaders.length ? subHeaders[idx] : `field_${idx}`;
-        const val = row[colIdx];
-        if (isValidValue(val)) {
-          nestedItem.set(subHeader, val);
-          hasData = true;
-        }
-      });
-      if (hasData) {
-        (record.get(nestedName) as Map<string, Cell>[]).push(nestedItem);
-      }
-    };
-
     if (isNewRecord) {
       if (currentRecord !== null) result.push(currentRecord);
 
       currentRecord = new Map(mainValues);
-      for (const nestedName of nestedFields.keys()) {
-        currentRecord.set(nestedName, []);
+      for (const info of nestedFields) {
+        currentRecord.set(info.name, []);
       }
+    }
 
-      for (const [nestedName, info] of nestedFields) {
-        const firstNestedVal = row[info.cols[0]];
-        if (isValidValue(firstNestedVal) && typeof firstNestedVal === 'string') {
-          if (looksLikeColumnName(firstNestedVal.trim())) {
-            // 子表头行，更新子表头
-            const newSubHeaders: string[] = [];
-            for (const colIdx of info.cols) {
-              const val = row[colIdx];
-              if (isValidValue(val)) {
-                newSubHeaders.push(String(val).trim());
-              } else {
-                newSubHeaders.push(
-                  newSubHeaders.length < info.subHeaders.length
-                    ? info.subHeaders[newSubHeaders.length]
-                    : ''
-                );
-              }
-            }
-            currentSubHeaders.set(nestedName, newSubHeaders);
-          } else {
-            currentSubHeaders.set(nestedName, info.subHeaders);
-            collectNestedItem(currentRecord, nestedName, info);
-          }
-        } else {
-          currentSubHeaders.set(nestedName, info.subHeaders);
-        }
-      }
-    } else if (currentRecord !== null) {
-      for (const [nestedName, info] of nestedFields) {
-        collectNestedItem(currentRecord, nestedName, info);
+    if (currentRecord !== null) {
+      for (const info of nestedFields) {
+        if (isRepeatedHeaderRow(row, info)) continue;
+        collectNestedItem(currentRecord, row, info);
       }
     }
   }
@@ -238,43 +232,43 @@ export function parseNestedDataframe(df: DataFrame): NestedRecord[] | null {
 }
 
 /** 移植 nested_data_to_lua_table */
-export function nestedDataToLuaTable(data: NestedRecord[], tableName = 'data'): string {
+export function nestedDataToLuaTable(
+  data: NestedRecord[],
+  tableName = 'data',
+  fmt: FormatOptions = {}
+): string {
+  const { indentWidth = 4, headerComment = true } = fmt;
+  const pad = (level: number) => ' '.repeat(indentWidth * level);
+
   const lines: string[] = [];
-  lines.push(`-- 自动生成的Lua表，共 ${data.length} 行数据`);
+  if (headerComment) lines.push(`-- 自动生成的Lua表，共 ${data.length} 行数据`);
   lines.push(`local ${tableName} = {`);
 
   for (const item of data) {
-    lines.push('    {');
+    lines.push(`${pad(1)}{`);
     for (const [key, value] of item) {
       const ck = cleanKey(String(key));
       if (Array.isArray(value)) {
         if (value.length === 0) {
-          lines.push(`        ${ck} = {},`);
-        } else if (value.length === 1) {
-          // 单个元素，直接作为对象
-          lines.push(`        ${ck} = {`);
-          for (const [subKey, subVal] of value[0]) {
-            const sck = cleanKey(String(subKey));
-            lines.push(`            ${sck} = ${convertValueToLua(subVal)},`);
-          }
-          lines.push('        },');
+          lines.push(`${pad(2)}${ck} = {},`);
         } else {
-          lines.push(`        ${ck} = {`);
+          // 统一作为数组输出（单元素也包一层，保证同字段类型一致）
+          lines.push(`${pad(2)}${ck} = {`);
           for (const subItem of value) {
-            lines.push('            {');
+            lines.push(`${pad(3)}{`);
             for (const [subKey, subVal] of subItem) {
               const sck = cleanKey(String(subKey));
-              lines.push(`                ${sck} = ${convertValueToLua(subVal)},`);
+              lines.push(`${pad(4)}${sck} = ${convertValueToLua(subVal)},`);
             }
-            lines.push('            },');
+            lines.push(`${pad(3)}},`);
           }
-          lines.push('        },');
+          lines.push(`${pad(2)}},`);
         }
       } else {
-        lines.push(keyValueLine('        ', String(key), convertValueToLua(value)));
+        lines.push(keyValueLine(pad(2), String(key), convertValueToLua(value)));
       }
     }
-    lines.push('    },');
+    lines.push(`${pad(1)}},`);
   }
 
   lines.push('}');
@@ -285,39 +279,40 @@ export function nestedDataToLuaTable(data: NestedRecord[], tableName = 'data'): 
 
 /** 移植 dataframe_to_lua_table：三种输出格式 + 嵌套模式 */
 export function dataframeToLuaTable(df: DataFrame, options: ConvertOptions): string {
-  const { tableName, useFirstRowAsKeys, indexBased, nestedMode } = options;
+  const { tableName, useFirstRowAsKeys, indexBased, nestedMode, indentWidth = 4, headerComment = true } = options;
+  const pad = (level: number) => ' '.repeat(indentWidth * level);
 
   if (nestedMode) {
     const nestedData = parseNestedDataframe(df);
     if (nestedData !== null) {
-      return nestedDataToLuaTable(nestedData, tableName);
+      return nestedDataToLuaTable(nestedData, tableName, { indentWidth, headerComment });
     }
   }
 
   const lines: string[] = [];
-  lines.push(`-- 自动生成的Lua表，共 ${df.rows.length} 行数据`);
+  if (headerComment) lines.push(`-- 自动生成的Lua表，共 ${df.rows.length} 行数据`);
   lines.push(`local ${tableName} = {`);
 
   if (indexBased) {
     for (const row of df.rows) {
       const rowValues = df.columns.map((_, i) => convertValueToLua(row[i] ?? null));
-      lines.push(`    {${rowValues.join(', ')}},`);
+      lines.push(`${pad(1)}{${rowValues.join(', ')}},`);
     }
   } else if (useFirstRowAsKeys) {
     for (const row of df.rows) {
-      lines.push('    {');
+      lines.push(`${pad(1)}{`);
       df.columns.forEach((col, i) => {
-        lines.push(keyValueLine('        ', String(col), convertValueToLua(row[i] ?? null)));
+        lines.push(keyValueLine(pad(2), String(col), convertValueToLua(row[i] ?? null)));
       });
-      lines.push('    },');
+      lines.push(`${pad(1)}},`);
     }
   } else {
     for (const row of df.rows) {
-      lines.push('    {');
+      lines.push(`${pad(1)}{`);
       df.columns.forEach((_, i) => {
-        lines.push(`        [${i + 1}] = ${convertValueToLua(row[i] ?? null)},`);
+        lines.push(`${pad(2)}[${i + 1}] = ${convertValueToLua(row[i] ?? null)},`);
       });
-      lines.push('    },');
+      lines.push(`${pad(1)}},`);
     }
   }
 

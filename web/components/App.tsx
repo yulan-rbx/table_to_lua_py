@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import type { DataFrame } from '@/lib/dataframe';
-import { dataframeToLuaTable } from '@/lib/converter';
+import { analyzeColumnStructure, dataframeToLuaTable } from '@/lib/converter';
 import {
   DEFAULT_FEISHU_CONFIGS,
   DEFAULT_OPTIONS,
@@ -18,6 +18,7 @@ import OptionsPanel from './OptionsPanel';
 import FeishuPanel from './FeishuPanel';
 import ConfigManager from './ConfigManager';
 import PreviewPanel from './PreviewPanel';
+import DataPreview from './DataPreview';
 
 export default function App() {
   const [hydrated, setHydrated] = useState(false);
@@ -58,11 +59,18 @@ export default function App() {
         useFirstRowAsKeys: options.format === 'keys',
         indexBased: options.format === 'array',
         nestedMode: options.nested_mode,
+        indentWidth: options.indent_width,
+        headerComment: options.header_comment,
       });
     } catch (e) {
       return `-- 转换出错: ${e instanceof Error ? e.message : String(e)}`;
     }
-  }, [df, options.table_name, options.format, options.nested_mode]);
+  }, [df, options.table_name, options.format, options.nested_mode, options.indent_width, options.header_comment]);
+
+  const structure = useMemo(
+    () => (df && options.nested_mode ? analyzeColumnStructure(df) : null),
+    [df, options.nested_mode]
+  );
 
   return (
     <div className="mx-auto flex min-h-screen max-w-7xl flex-col gap-4 p-4 lg:p-6">
@@ -110,6 +118,9 @@ export default function App() {
             }
           />
           <OptionsPanel options={options} onChange={setOptions} />
+          {df && (
+            <DataPreview df={df} structure={structure} nestedMode={options.nested_mode} />
+          )}
           {df && (
             <p className="text-xs text-zinc-500">
               当前数据源：{sourceName} · {df.rows.length} 行 × {df.columns.length} 列

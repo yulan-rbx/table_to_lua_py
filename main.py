@@ -5,6 +5,7 @@
 """
 
 import os
+import re
 import sys
 import json
 import pandas as pd
@@ -33,46 +34,33 @@ class TableToLuaConverter:
         except (ValueError, TypeError):
             return False
     
-    def _looks_like_column_name(self, value: str) -> bool:
-        """检查一个字符串是否看起来像列名
-        
-        列名的特征：
-        1. 包含下划线（如 reward_type, item_id）
-        2. 或者是全小写的蛇形命名
-        3. 排除常见的单词数据值
-        """
+    def _is_sub_header_token(self, value: str) -> bool:
+        """检查字符串是否可作为子表头名（标识符：字母/下划线开头，字母数字下划线组成）"""
         if not value:
             return False
-        
-        # 常见的数据值，不应该被认为是列名
-        common_data_values = {
-            'none', 'null', 'true', 'false', 'yes', 'no',
-            'gold', 'silver', 'item', 'equip', 'material', 'eco',
-            'special', 'normal', 'rare', 'epic', 'legendary',
-            'kill', 'collect', 'talk', 'visit', 'buy', 'sell',
-            'success', 'failed', 'pending', 'active', 'inactive',
-        }
-        
-        if value.lower() in common_data_values:
+        return re.fullmatch(r'[^\W\d]\w*', value) is not None
+
+    def _is_repeated_header_row(self, row, nested_info) -> bool:
+        """判断该行的嵌套区是否为重复的子表头行
+
+        嵌套字段的子表头在首行一次性确定；后续行只有当第一格精确等于首个
+        子表头名、且其余非空格逐位匹配时才视为重复表头行，否则一律当数据。
+        """
+        cols = nested_info['cols']
+        sub_headers = nested_info['sub_headers']
+        first = row.iloc[cols[0]]
+        if isinstance(first, pd.Series) or not self._is_valid_value(first) or not isinstance(first, str):
             return False
-        
-        # 如果包含下划线，很可能是列名（如 reward_type）
-        if '_' in value:
-            cleaned = value.replace('_', '')
-            if cleaned.isalnum():
-                return True
-        
-        # 如果是纯字母且长度较短，不太可能是列名
-        # 除非包含下划线
-        cleaned = value.replace('_', '').replace('-', '')
-        if cleaned.isalpha() and len(value) <= 6:
+        if first.strip() != sub_headers[0]:
             return False
-            
-        # 其他情况：字母数字下划线组合且不以数字开头
-        if cleaned.isalnum() and not value[0].isdigit():
-            return '_' in value  # 只有包含下划线才认为是列名
-        
-        return False
+        for idx in range(1, len(cols)):
+            val = row.iloc[cols[idx]]
+            if not self._is_valid_value(val):
+                continue  # 空格容忍：表头行尾部可留空
+            expected = sub_headers[idx] if idx < len(sub_headers) else ''
+            if str(val).strip() != expected:
+                return False
+        return True
     
     def detect_nested_structure(self, df: pd.DataFrame) -> Dict[str, Any]:
         """
@@ -219,8 +207,8 @@ class TableToLuaConverter:
                 self._is_valid_value(first_val) and 
                 isinstance(first_val, str) and first_val.strip()):
                 first_val_str = first_val.strip()
-                # 检查是否像一个列名（字母数字下划线组合）
-                if self._looks_like_column_name(first_val_str):
+                # 检查是否像一个列名（标识符格式）
+                if self._is_sub_header_token(first_val_str):
                     # 这是一个嵌套字段
                     current_nested_name = col
                     nested_fields[col] = {
@@ -242,17 +230,28 @@ class TableToLuaConverter:
         
         # 解析数据行
         # 逻辑：
-        # - 第一行（索引0）包含嵌套字段的子表头，这些已经在上面解析了
-        # - 从第一行开始遍历，找到主字段有值的行作为新记录的开始
-        # - 如果主字段有值的行，嵌套列的值是子表头（第一个记录）或数据（后续记录）
-        # - 需要检测每个记录的第一行是否是子表头行
-        
+        # - 子表头在首行一次性确定，全表生效（不支持记录间动态变更子表头）
+        # - 主字段有值的行作为新记录的开始
+        # - 嵌套区与已知子表头精确匹配的行视为重复表头行，跳过；其余行收集为数据
+
         current_record = None
-        current_sub_headers = {}  # 当前记录的嵌套字段子表头
-        
+
+        def collect_nested_item(record, row, nested_name, nested_info):
+            nested_item = {}
+            has_data = False
+            sub_headers = nested_info['sub_headers']
+            for idx, col_idx in enumerate(nested_info['cols']):
+                sub_header = sub_headers[idx] if idx < len(sub_headers) else f'field_{idx}'
+                val = row.iloc[col_idx]
+                if self._is_valid_value(val):
+                    nested_item[sub_header] = val
+                    has_data = True
+            if has_data:
+                record[nested_name].append(nested_item)
+
         for row_idx in range(len(df)):
             row = df.iloc[row_idx]
-            
+
             # 检查是否是新记录（主字段有值）
             is_new_record = False
             main_values = {}
@@ -261,74 +260,29 @@ class TableToLuaConverter:
                 if self._is_valid_value(val) and str(val).strip():
                     is_new_record = True
                     main_values[field_name] = val
-            
+
             if is_new_record:
                 # 保存之前的记录
                 if current_record is not None:
                     result.append(current_record)
-                
+
                 # 创建新记录
                 current_record = main_values.copy()
-                
+
                 # 初始化嵌套字段
                 for nested_name in nested_fields:
                     current_record[nested_name] = []
-                
-                # 检查这一行的嵌套列是子表头还是数据
-                # 如果是子表头（看起来像列名），则更新当前记录的子表头
-                # 否则作为数据处理
+
+            if current_record is not None:
                 for nested_name, nested_info in nested_fields.items():
-                    first_nested_val = row.iloc[nested_info['cols'][0]]
-                    if not isinstance(first_nested_val, pd.Series) and self._is_valid_value(first_nested_val) and isinstance(first_nested_val, str):
-                        if self._looks_like_column_name(first_nested_val.strip()):
-                            # 这是子表头行，更新子表头
-                            new_sub_headers = []
-                            for col_idx in nested_info['cols']:
-                                val = row.iloc[col_idx]
-                                if self._is_valid_value(val):
-                                    new_sub_headers.append(str(val).strip())
-                                else:
-                                    new_sub_headers.append(nested_info['sub_headers'][len(new_sub_headers)] if len(new_sub_headers) < len(nested_info['sub_headers']) else '')
-                            current_sub_headers[nested_name] = new_sub_headers
-                        else:
-                            # 这是数据行
-                            current_sub_headers[nested_name] = nested_info['sub_headers']
-                            # 添加数据
-                            nested_item = {}
-                            has_data = False
-                            sub_headers = current_sub_headers.get(nested_name, nested_info['sub_headers'])
-                            for idx, col_idx in enumerate(nested_info['cols']):
-                                sub_header = sub_headers[idx] if idx < len(sub_headers) else f'field_{idx}'
-                                val = row.iloc[col_idx]
-                                if self._is_valid_value(val):
-                                    nested_item[sub_header] = val
-                                    has_data = True
-                            if has_data:
-                                current_record[nested_name].append(nested_item)
-                    else:
-                        current_sub_headers[nested_name] = nested_info['sub_headers']
-            else:
-                # 继续添加嵌套数据到当前记录
-                if current_record is not None:
-                    for nested_name, nested_info in nested_fields.items():
-                        nested_item = {}
-                        has_data = False
-                        sub_headers = current_sub_headers.get(nested_name, nested_info['sub_headers'])
-                        
-                        for idx, col_idx in enumerate(nested_info['cols']):
-                            sub_header = sub_headers[idx] if idx < len(sub_headers) else f'field_{idx}'
-                            val = row.iloc[col_idx]
-                            if self._is_valid_value(val):
-                                nested_item[sub_header] = val
-                                has_data = True
-                        
-                        if has_data:
-                            current_record[nested_name].append(nested_item)
-        
+                    if self._is_repeated_header_row(row, nested_info):
+                        continue
+                    collect_nested_item(current_record, row, nested_name, nested_info)
+
         # 保存最后一条记录
         if current_record is not None:
             result.append(current_record)
-        
+
         return result
     
     def nested_data_to_lua_table(self, data: List[Dict[str, Any]], table_name: str = "data", 
@@ -350,16 +304,8 @@ class TableToLuaConverter:
                     # 嵌套数组
                     if len(value) == 0:
                         lua_lines.append(f"{base_indent}        {clean_key} = {{}},")
-                    elif len(value) == 1:
-                        # 单个元素，直接作为对象
-                        lua_lines.append(f"{base_indent}        {clean_key} = {{")
-                        for sub_key, sub_val in value[0].items():
-                            sub_clean_key = str(sub_key).replace(' ', '_').replace('-', '_')
-                            lua_value = self.convert_value_to_lua(sub_val)
-                            lua_lines.append(f"{base_indent}            {sub_clean_key} = {lua_value},")
-                        lua_lines.append(f"{base_indent}        }},")
                     else:
-                        # 多个元素，作为数组
+                        # 统一作为数组输出（单元素也包一层，保证同字段类型一致）
                         lua_lines.append(f"{base_indent}        {clean_key} = {{")
                         for sub_item in value:
                             lua_lines.append(f"{base_indent}            {{")
