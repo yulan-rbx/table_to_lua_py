@@ -1,0 +1,142 @@
+'use client';
+
+import { useEffect, useMemo, useState } from 'react';
+import type { DataFrame } from '@/lib/dataframe';
+import { dataframeToLuaTable } from '@/lib/converter';
+import {
+  DEFAULT_FEISHU_CONFIGS,
+  DEFAULT_OPTIONS,
+  loadFeishuConfigs,
+  loadOptions,
+  saveFeishuConfigs,
+  saveOptions,
+  type AppOptions,
+  type FeishuConfigs,
+} from '@/lib/config';
+import SourcePanel, { type SourceTab } from './SourcePanel';
+import OptionsPanel from './OptionsPanel';
+import FeishuPanel from './FeishuPanel';
+import ConfigManager from './ConfigManager';
+import PreviewPanel from './PreviewPanel';
+
+export default function App() {
+  const [hydrated, setHydrated] = useState(false);
+  const [options, setOptions] = useState<AppOptions>(DEFAULT_OPTIONS);
+  const [configs, setConfigs] = useState<FeishuConfigs>(DEFAULT_FEISHU_CONFIGS);
+  const [tab, setTab] = useState<SourceTab>('file');
+  const [df, setDf] = useState<DataFrame | null>(null);
+  const [sourceName, setSourceName] = useState('');
+  const [error, setError] = useState('');
+  const [managerOpen, setManagerOpen] = useState(false);
+
+  // localStorage 仅在客户端可用，挂载后加载
+  useEffect(() => {
+    setOptions(loadOptions());
+    setConfigs(loadFeishuConfigs());
+    setHydrated(true);
+  }, []);
+
+  useEffect(() => {
+    if (hydrated) saveOptions(options);
+  }, [options, hydrated]);
+
+  useEffect(() => {
+    if (hydrated) saveFeishuConfigs(configs);
+  }, [configs, hydrated]);
+
+  const handleData = (newDf: DataFrame, name: string) => {
+    setDf(newDf);
+    setSourceName(name);
+    setError('');
+  };
+
+  const lua = useMemo(() => {
+    if (!df) return '';
+    try {
+      return dataframeToLuaTable(df, {
+        tableName: options.table_name || 'data',
+        useFirstRowAsKeys: options.format === 'keys',
+        indexBased: options.format === 'array',
+        nestedMode: options.nested_mode,
+      });
+    } catch (e) {
+      return `-- 转换出错: ${e instanceof Error ? e.message : String(e)}`;
+    }
+  }, [df, options.table_name, options.format, options.nested_mode]);
+
+  return (
+    <div className="mx-auto flex min-h-screen max-w-7xl flex-col gap-4 p-4 lg:p-6">
+      <header className="flex items-center justify-between">
+        <div>
+          <h1 className="text-lg font-bold text-zinc-100">表格转 Lua 工具</h1>
+          <p className="text-xs text-zinc-500">
+            CSV / Excel / 飞书在线表格 → Lua 数据表（Roblox 配置）
+          </p>
+        </div>
+        <button
+          onClick={() => setManagerOpen(true)}
+          className="rounded-md bg-zinc-700 px-3 py-1.5 text-xs text-zinc-100 hover:bg-zinc-600"
+        >
+          ⚙ 配置管理 / 导入导出
+        </button>
+      </header>
+
+      {error && (
+        <div className="flex items-center justify-between rounded-md border border-red-800 bg-red-950/60 px-3 py-2 text-sm text-red-300">
+          <span>❌ {error}</span>
+          <button onClick={() => setError('')} className="text-red-400 hover:text-red-200">
+            ✕
+          </button>
+        </div>
+      )}
+
+      <main className="grid flex-1 grid-cols-1 gap-4 lg:grid-cols-2">
+        <div className="space-y-4">
+          <SourcePanel
+            tab={tab}
+            onTabChange={setTab}
+            onData={handleData}
+            onError={setError}
+            feishuPanel={
+              <FeishuPanel
+                configs={configs}
+                options={options}
+                onOptionsChange={setOptions}
+                onConfigsChange={setConfigs}
+                onData={handleData}
+                onError={setError}
+                onOpenConfigManager={() => setManagerOpen(true)}
+              />
+            }
+          />
+          <OptionsPanel options={options} onChange={setOptions} />
+          {df && (
+            <p className="text-xs text-zinc-500">
+              当前数据源：{sourceName} · {df.rows.length} 行 × {df.columns.length} 列
+            </p>
+          )}
+        </div>
+
+        <PreviewPanel
+          lua={lua}
+          tableName={options.table_name}
+          rowCount={df ? df.rows.length : null}
+          colCount={df ? df.columns.length : null}
+        />
+      </main>
+
+      <ConfigManager
+        open={managerOpen}
+        onClose={() => setManagerOpen(false)}
+        configs={configs}
+        options={options}
+        onConfigsChange={setConfigs}
+        onOptionsChange={setOptions}
+      />
+
+      <footer className="text-center text-xs text-zinc-600">
+        转换在浏览器本地完成；飞书凭据仅存于浏览器，经本站代理请求飞书 API。
+      </footer>
+    </div>
+  );
+}
