@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { DataFrame } from '@/lib/dataframe';
 import { analyzeColumnStructure, dataframeToLuaTable, parseNestedRules } from '@/lib/converter';
+import { dataframeToTsConfig } from '@/lib/typescript';
 import {
   DEFAULT_FEISHU_CONFIGS,
   DEFAULT_OPTIONS,
@@ -70,6 +71,23 @@ export default function App() {
     }
   }, [df, options.table_name, options.format, options.nested_mode, options.indent_width, options.header_comment, nestedRules]);
 
+  const ts = useMemo(() => {
+    if (!df) return '';
+    try {
+      return dataframeToTsConfig(df, {
+        tableName: options.table_name || 'data',
+        useFirstRowAsKeys: options.format === 'keys',
+        indexBased: options.format === 'array',
+        nestedMode: options.nested_mode,
+        indentWidth: options.indent_width,
+        headerComment: options.header_comment,
+        nestedRules,
+      });
+    } catch (e) {
+      return `// 转换出错: ${e instanceof Error ? e.message : String(e)}`;
+    }
+  }, [df, options.table_name, options.format, options.nested_mode, options.indent_width, options.header_comment, nestedRules]);
+
   const structure = useMemo(
     () => (df && options.nested_mode ? analyzeColumnStructure(df, nestedRules) : null),
     [df, options.nested_mode, nestedRules]
@@ -131,12 +149,16 @@ export default function App() {
           )}
         </div>
 
-        <PreviewPanel
-          lua={lua}
-          tableName={options.table_name}
-          rowCount={df ? df.rows.length : null}
-          colCount={df ? df.columns.length : null}
-        />
+        {/* 大屏下固定在视口内，预览内容超长时面板内部滚动，不拉长页面 */}
+        <div className="lg:sticky lg:top-6 lg:h-[calc(100vh-6rem)] lg:self-start">
+          <PreviewPanel
+            lua={lua}
+            ts={ts}
+            tableName={options.table_name}
+            rowCount={df ? df.rows.length : null}
+            colCount={df ? df.columns.length : null}
+          />
+        </div>
       </main>
 
       <ConfigManager

@@ -1,7 +1,0 @@
-id,group_items,None,None,None
-1001,item_type,id,weight,num
-,Equip,1,100,1
-,Equip,2,100,1
-1002,item_type,id,weight,num
-,Equip,3,100,1
-,Equip,4,100,1
