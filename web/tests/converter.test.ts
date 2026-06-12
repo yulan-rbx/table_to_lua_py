@@ -1,5 +1,5 @@
-// 样例 CSV（仓库根目录）→ Lua，与 Python 版生成的基准（tests/baselines/，由
-// `uv run python -c ...TableToLuaConverter...` 生成）逐字符对照
+// 样例 CSV（tests/fixtures/）→ Lua，与 Python 版生成的基准（tests/baselines/）逐字符对照
+// Python 客户端已归档删除（见 git 历史），基准文件作为冻结快照继续回归
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -12,7 +12,7 @@ import {
   parseNestedRules,
 } from '../lib/converter';
 
-const ROOT = join(__dirname, '..', '..');
+const ROOT = join(__dirname, 'fixtures');
 const BASELINES = join(__dirname, 'baselines');
 
 function convertCsv(
