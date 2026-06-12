@@ -9,6 +9,7 @@ import {
   dataframeToLuaTable,
   isRepeatedHeaderRow,
   isSubHeaderToken,
+  parseNestedRules,
 } from '../lib/converter';
 
 const ROOT = join(__dirname, '..', '..');
@@ -18,7 +19,7 @@ function convertCsv(
   csvName: string,
   nestedMode: boolean,
   tableName = 'data',
-  fmt: { indentWidth?: number; headerComment?: boolean } = {}
+  fmt: { indentWidth?: number; headerComment?: boolean; nestedRules?: ReturnType<typeof parseNestedRules> } = {}
 ): string {
   const buf = readFileSync(join(ROOT, csvName));
   const text = decodeCsvBuffer(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
@@ -57,6 +58,47 @@ describe('与 Python 版输出逐字符一致', () => {
 
   it('test_weapon.csv（管道分隔字符串 + 空值）', () => {
     expect(convertCsv('test_weapon.csv', true)).toBe(readBaseline('test_weapon.lua'));
+  });
+});
+
+describe('嵌套规则（自定义强制嵌套/平铺，与 Python 基准逐字符一致）', () => {
+  it('example_rule_force.csv（单子列组强制嵌套，子表头取首行）', () => {
+    expect(
+      convertCsv('example_rule_force.csv', true, 'data', { nestedRules: parseNestedRules('buff') })
+    ).toBe(readBaseline('example_rule_force.lua'));
+  });
+
+  it('example_rule_inline.csv（手动指定子表头，首行直接当数据）', () => {
+    expect(
+      convertCsv('example_rule_inline.csv', true, 'data', {
+        nestedRules: parseNestedRules('rewards:itemid,num,weight'),
+      })
+    ).toBe(readBaseline('example_rule_inline.lua'));
+  });
+
+  it('无规则时行为不变（example_nested.csv 基准回归）', () => {
+    expect(
+      convertCsv('example_nested.csv', true, 'data', { nestedRules: parseNestedRules('') })
+    ).toBe(readBaseline('example_nested.lua'));
+  });
+
+  it('!列名 强制平铺：嵌套组不再被识别', () => {
+    const df = {
+      columns: ['id', 'items', '', ''],
+      rows: [
+        [1001, 'type', 'num', 'tag'],
+        [null, 'Equip', 1, 'a'],
+      ],
+    };
+    const structure = analyzeColumnStructure(df, parseNestedRules('!items'));
+    expect(structure).toBeNull();
+  });
+
+  it('规则解析：中文标点、换行分隔、! 前缀', () => {
+    const rules = parseNestedRules('buff\nrewards：itemid，num；!extra');
+    expect(rules.get('buff')).toEqual({ flat: false, subHeaders: null });
+    expect(rules.get('rewards')).toEqual({ flat: false, subHeaders: ['itemid', 'num'] });
+    expect(rules.get('extra')).toEqual({ flat: true, subHeaders: null });
   });
 });
 

@@ -12,6 +12,54 @@ export interface ConvertOptions {
   indentWidth?: number;
   /** 是否输出头部注释行，默认 true */
   headerComment?: boolean;
+  /** 嵌套规则（parseNestedRules 的结果），可强制某列按嵌套/平铺解析 */
+  nestedRules?: NestedRules;
+}
+
+export interface NestedRule {
+  flat: boolean;
+  subHeaders: string[] | null;
+}
+
+export type NestedRules = Map<string, NestedRule>;
+
+/**
+ * 解析嵌套规则字符串（与 Python 版 parse_nested_rules 行为一致）。
+ * 每条规则:
+ *   列名              强制该列按嵌套解析（子表头取首行）
+ *   列名:子头1,子头2   强制嵌套并手动指定子表头（首行直接当数据）
+ *   !列名             强制平铺，禁止自动嵌套识别
+ * 多条规则用分号或换行分隔；中文标点（：，；！）等同于英文。
+ */
+export function parseNestedRules(text: string): NestedRules {
+  const rules: NestedRules = new Map();
+  if (!text) return rules;
+  const normalized = text
+    .replaceAll('：', ':')
+    .replaceAll('，', ',')
+    .replaceAll('；', ';');
+  for (const rawPart of normalized.split(/[;\n]/)) {
+    const part = rawPart.trim();
+    if (!part) continue;
+    if (part.startsWith('!') || part.startsWith('！')) {
+      const name = part.slice(1).trim();
+      if (name) rules.set(name, { flat: true, subHeaders: null });
+      continue;
+    }
+    if (part.includes(':')) {
+      const idx = part.indexOf(':');
+      const name = part.slice(0, idx).trim();
+      const subHeaders = part
+        .slice(idx + 1)
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (name && subHeaders.length > 0) rules.set(name, { flat: false, subHeaders });
+      continue;
+    }
+    rules.set(part, { flat: false, subHeaders: null });
+  }
+  return rules;
 }
 
 export interface FormatOptions {
@@ -113,6 +161,8 @@ export interface NestedFieldInfo {
   name: string;
   cols: number[];
   subHeaders: string[];
+  /** 子表头由规则手动指定（首行直接当数据） */
+  explicit?: boolean;
 }
 
 export interface ColumnStructure {
@@ -121,9 +171,10 @@ export interface ColumnStructure {
 }
 
 /** 分析列结构：识别主字段与嵌套字段（子表头在首行一次性确定）。返回 null 表示无嵌套结构 */
-export function analyzeColumnStructure(df: DataFrame): ColumnStructure | null {
+export function analyzeColumnStructure(df: DataFrame, nestedRules?: NestedRules): ColumnStructure | null {
   const columns = df.columns;
   const firstRow: Cell[] | null = df.rows.length > 0 ? df.rows[0] : null;
+  const rules = nestedRules ?? new Map<string, NestedRule>();
 
   const mainFields: { name: string; col: number }[] = [];
   const nestedFields: NestedFieldInfo[] = [];
@@ -137,7 +188,14 @@ export function analyzeColumnStructure(df: DataFrame): ColumnStructure | null {
     const firstVal = firstRow && i < firstRow.length ? firstRow[i] : null;
 
     if (isEmptyColumnName(colRaw)) {
-      if (currentNested && isValidValue(firstVal)) {
+      if (currentNested && currentNested.explicit) {
+        // 手动指定子表头的组：按子表头数量吸收空列，首行是数据不是表头
+        if (currentNested.cols.length < currentNested.subHeaders.length) {
+          currentNested.cols.push(i);
+        } else {
+          currentNested = null;
+        }
+      } else if (currentNested && isValidValue(firstVal)) {
         const firstValStr = String(firstVal).trim();
         if (firstValStr) {
           currentNested.cols.push(i);
@@ -148,6 +206,32 @@ export function analyzeColumnStructure(df: DataFrame): ColumnStructure | null {
       }
       i += 1;
       continue;
+    }
+
+    // 自定义规则优先于自动识别
+    const rule = rules.get(col);
+    if (rule) {
+      if (rule.flat) {
+        currentNested = null;
+        mainFields.push({ name: col, col: i });
+        i += 1;
+        continue;
+      }
+      if (rule.subHeaders) {
+        // 强制嵌套且手动指定子表头：首行直接当数据
+        currentNested = { name: col, cols: [i], subHeaders: [...rule.subHeaders], explicit: true };
+        nestedFields.push(currentNested);
+        i += 1;
+        continue;
+      }
+      // 强制嵌套，子表头取首行（不要求后面紧跟空列、不要求标识符格式）
+      if (isValidValue(firstVal) && typeof firstVal === 'string' && firstVal.trim()) {
+        currentNested = { name: col, cols: [i], subHeaders: [firstVal.trim()] };
+        nestedFields.push(currentNested);
+        i += 1;
+        continue;
+      }
+      // 首行没有可用的子表头，退回按主字段处理
     }
 
     const nextColIsEmpty = i + 1 < columns.length && isEmptyColumnName(columns[i + 1]);
@@ -172,10 +256,10 @@ export function analyzeColumnStructure(df: DataFrame): ColumnStructure | null {
 }
 
 /** 移植 parse_nested_dataframe：返回 null 表示无嵌套结构（走普通解析） */
-export function parseNestedDataframe(df: DataFrame): NestedRecord[] | null {
+export function parseNestedDataframe(df: DataFrame, nestedRules?: NestedRules): NestedRecord[] | null {
   if (df.rows.length === 0) return [];
 
-  const structure = analyzeColumnStructure(df);
+  const structure = analyzeColumnStructure(df, nestedRules);
   if (structure === null) return null;
   const { mainFields, nestedFields } = structure;
 
@@ -279,11 +363,11 @@ export function nestedDataToLuaTable(
 
 /** 移植 dataframe_to_lua_table：三种输出格式 + 嵌套模式 */
 export function dataframeToLuaTable(df: DataFrame, options: ConvertOptions): string {
-  const { tableName, useFirstRowAsKeys, indexBased, nestedMode, indentWidth = 4, headerComment = true } = options;
+  const { tableName, useFirstRowAsKeys, indexBased, nestedMode, indentWidth = 4, headerComment = true, nestedRules } = options;
   const pad = (level: number) => ' '.repeat(indentWidth * level);
 
   if (nestedMode) {
-    const nestedData = parseNestedDataframe(df);
+    const nestedData = parseNestedDataframe(df, nestedRules);
     if (nestedData !== null) {
       return nestedDataToLuaTable(nestedData, tableName, { indentWidth, headerComment });
     }

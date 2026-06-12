@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import type { DataFrame } from '@/lib/dataframe';
-import { analyzeColumnStructure, dataframeToLuaTable } from '@/lib/converter';
+import { analyzeColumnStructure, dataframeToLuaTable, parseNestedRules } from '@/lib/converter';
 import {
   DEFAULT_FEISHU_CONFIGS,
   DEFAULT_OPTIONS,
@@ -51,6 +51,8 @@ export default function App() {
     setError('');
   };
 
+  const nestedRules = useMemo(() => parseNestedRules(options.nested_rules), [options.nested_rules]);
+
   const lua = useMemo(() => {
     if (!df) return '';
     try {
@@ -61,15 +63,16 @@ export default function App() {
         nestedMode: options.nested_mode,
         indentWidth: options.indent_width,
         headerComment: options.header_comment,
+        nestedRules,
       });
     } catch (e) {
       return `-- 转换出错: ${e instanceof Error ? e.message : String(e)}`;
     }
-  }, [df, options.table_name, options.format, options.nested_mode, options.indent_width, options.header_comment]);
+  }, [df, options.table_name, options.format, options.nested_mode, options.indent_width, options.header_comment, nestedRules]);
 
   const structure = useMemo(
-    () => (df && options.nested_mode ? analyzeColumnStructure(df) : null),
-    [df, options.nested_mode]
+    () => (df && options.nested_mode ? analyzeColumnStructure(df, nestedRules) : null),
+    [df, options.nested_mode, nestedRules]
   );
 
   return (

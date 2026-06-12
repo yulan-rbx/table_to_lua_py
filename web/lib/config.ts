@@ -16,6 +16,8 @@ export interface AppOptions {
   table_name: string;
   format: OutputFormat;
   nested_mode: boolean;
+  /** 嵌套规则原文：列名 / 列名:子头1,子头2 / !列名，分号或换行分隔 */
+  nested_rules: string;
   indent_width: 2 | 4;
   header_comment: boolean;
   feishu_range: string;
@@ -26,6 +28,7 @@ export const DEFAULT_OPTIONS: AppOptions = {
   table_name: 'data',
   format: 'keys',
   nested_mode: false,
+  nested_rules: '',
   indent_width: 4,
   header_comment: true,
   feishu_range: 'A:Z',

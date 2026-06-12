@@ -58,6 +58,22 @@ export default function OptionsPanel({ options, onChange }: Props) {
         嵌套结构模式（多级表头自动解析）
       </label>
 
+      {options.nested_mode && (
+        <label className="block text-xs text-zinc-400">
+          嵌套规则（可选，分号或换行分隔）
+          <textarea
+            value={options.nested_rules}
+            onChange={(e) => onChange({ ...options, nested_rules: e.target.value })}
+            rows={2}
+            placeholder={'rewards            强制按嵌套解析（子表头取首行）\nrewards:id,num     指定子表头（首行直接当数据）；!列名 强制平铺'}
+            className="mt-1 w-full rounded-md border border-zinc-600 bg-zinc-900 px-2 py-1.5 font-mono text-xs text-zinc-100 placeholder:text-zinc-600"
+          />
+          <span className="mt-0.5 block text-[11px] leading-4 text-zinc-500">
+            列名 = 强制嵌套；列名:子头1,子头2 = 手动指定子表头（首行当数据）；!列名 = 强制平铺
+          </span>
+        </label>
+      )}
+
       <div className="flex items-center gap-4">
         <div className="text-xs text-zinc-400">
           缩进

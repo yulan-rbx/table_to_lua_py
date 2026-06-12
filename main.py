@@ -15,6 +15,43 @@ from typing import Any, Dict, List, Union
 from feishu_api import FeishuAPI, FeishuConfig, FeishuAPIError, parse_spreadsheet_url
 
 
+def parse_nested_rules(rule_items) -> Dict[str, Dict[str, Any]]:
+    """解析嵌套规则字符串，返回 {列名: {'flat': bool, 'sub_headers': list|None}}
+
+    每条规则支持三种写法:
+      列名                强制该列按嵌套结构解析（子表头取首行）
+      列名:子头1,子头2     强制嵌套并手动指定子表头（首行直接当数据）
+      !列名               强制平铺，禁止该列被自动识别为嵌套
+
+    多条规则可用分号或换行分隔；中文标点（：，；）等同于英文。
+    """
+    rules: Dict[str, Dict[str, Any]] = {}
+    if not rule_items:
+        return rules
+    if isinstance(rule_items, str):
+        rule_items = [rule_items]
+    for item in rule_items:
+        normalized = str(item).replace('：', ':').replace('，', ',').replace('；', ';')
+        for part in re.split(r'[;\n]', normalized):
+            part = part.strip()
+            if not part:
+                continue
+            if part.startswith('!') or part.startswith('！'):
+                name = part[1:].strip()
+                if name:
+                    rules[name] = {'flat': True, 'sub_headers': None}
+                continue
+            if ':' in part:
+                name, subs = part.split(':', 1)
+                name = name.strip()
+                sub_headers = [s.strip() for s in subs.split(',') if s.strip()]
+                if name and sub_headers:
+                    rules[name] = {'flat': False, 'sub_headers': sub_headers}
+                continue
+            rules[part] = {'flat': False, 'sub_headers': None}
+    return rules
+
+
 class TableToLuaConverter:
     """表格到Lua转换器"""
     
@@ -126,20 +163,26 @@ class TableToLuaConverter:
         
         return {'is_nested': False}
     
-    def parse_nested_dataframe(self, df: pd.DataFrame) -> List[Dict[str, Any]]:
+    def parse_nested_dataframe(self, df: pd.DataFrame,
+                               nested_rules: Dict[str, Dict[str, Any]] = None) -> List[Dict[str, Any]]:
         """
         解析包含嵌套结构的DataFrame
-        
+
         表格格式示例:
         | id   | group_items |        |        |     |
         | 1001 | item_type   | id     | weight | num |
         |      | Equip       | 1      | 100    | 1   |
         |      | Equip       | 2      | 100    | 1   |
-        
+
+        nested_rules: 由 parse_nested_rules 解析出的自定义规则，
+        可强制某列按嵌套/平铺解析，或手动指定子表头（此时首行直接当数据）。
+
         返回解析后的嵌套数据列表
         """
         if df.empty:
             return []
+
+        nested_rules = nested_rules or {}
         
         result = []
         columns = df.columns.tolist()
@@ -181,7 +224,14 @@ class TableToLuaConverter:
             
             if is_empty_col:
                 # 这是一个空列名，检查是否属于前一个嵌套字段
-                if current_nested_name and self._is_valid_value(first_val):
+                if current_nested_name and nested_fields[current_nested_name].get('explicit'):
+                    # 手动指定子表头的组：按子表头数量吸收空列，首行是数据不是表头
+                    info = nested_fields[current_nested_name]
+                    if len(info['cols']) < len(info['sub_headers']):
+                        info['cols'].append(i)
+                    else:
+                        current_nested_name = None
+                elif current_nested_name and self._is_valid_value(first_val):
                     first_val_str = str(first_val).strip()
                     if first_val_str:
                         # 属于当前嵌套字段
@@ -192,8 +242,41 @@ class TableToLuaConverter:
                     current_nested_name = None
                 i += 1
                 continue
-            
+
             # 非空列名
+            # 自定义规则优先于自动识别
+            rule = nested_rules.get(col)
+            if rule:
+                if rule['flat']:
+                    # 强制平铺
+                    current_nested_name = None
+                    main_fields.append((col, i))
+                    i += 1
+                    continue
+                if rule['sub_headers']:
+                    # 强制嵌套且手动指定子表头：首行直接当数据
+                    current_nested_name = col
+                    nested_fields[col] = {
+                        'cols': [i],
+                        'sub_headers': list(rule['sub_headers']),
+                        'start_col': i,
+                        'explicit': True,
+                    }
+                    i += 1
+                    continue
+                # 强制嵌套，子表头取首行（不要求后面紧跟空列、不要求标识符格式）
+                if (not isinstance(first_val, pd.Series) and
+                    self._is_valid_value(first_val) and
+                    isinstance(first_val, str) and first_val.strip()):
+                    current_nested_name = col
+                    nested_fields[col] = {
+                        'cols': [i],
+                        'sub_headers': [first_val.strip()],
+                        'start_col': i,
+                    }
+                    i += 1
+                    continue
+                # 首行没有可用的子表头，退回按主字段处理
             # 关键改进：只有当后面紧跟着空列名列时，才判断为嵌套字段的开始
             # 先向前看检查下一列是否为空列名
             next_col_is_empty = False
@@ -391,6 +474,12 @@ class TableToLuaConverter:
     
     def convert_value_to_lua(self, value: Any) -> str:
         """将Python值转换为Lua格式"""
+        # numpy 标量（如 np.int64）不被 isinstance(int/float/bool) 识别，先转原生类型
+        if not isinstance(value, str) and hasattr(value, 'item'):
+            try:
+                value = value.item()
+            except (ValueError, AttributeError):
+                pass
         if pd.isna(value):
             return "nil"
         elif isinstance(value, bool):
@@ -416,15 +505,16 @@ class TableToLuaConverter:
             escaped = str(value).replace('\\', '\\\\').replace('"', '\\"').replace('\n', '\\n').replace('\r', '\\r')
             return f'"{escaped}"'
     
-    def dataframe_to_lua_table(self, df: pd.DataFrame, table_name: str = "data", 
-                              use_first_row_as_keys: bool = True, 
+    def dataframe_to_lua_table(self, df: pd.DataFrame, table_name: str = "data",
+                              use_first_row_as_keys: bool = True,
                               index_based: bool = False,
-                              nested_mode: bool = False) -> str:
+                              nested_mode: bool = False,
+                              nested_rules: Dict[str, Dict[str, Any]] = None) -> str:
         """将DataFrame转换为Lua表格式"""
-        
+
         # 如果启用嵌套模式，尝试解析嵌套结构
         if nested_mode:
-            nested_data = self.parse_nested_dataframe(df)
+            nested_data = self.parse_nested_dataframe(df, nested_rules)
             if nested_data is not None:
                 return self.nested_data_to_lua_table(nested_data, table_name)
         
@@ -472,18 +562,19 @@ class TableToLuaConverter:
         
         return '\n'.join(lua_lines)
     
-    def convert_file(self, input_file: str, output_file: str = None, 
+    def convert_file(self, input_file: str, output_file: str = None,
                     table_name: str = "data", sheet_name: str = None,
-                    use_first_row_as_keys: bool = True, 
+                    use_first_row_as_keys: bool = True,
                     index_based: bool = False,
-                    nested_mode: bool = False) -> str:
+                    nested_mode: bool = False,
+                    nested_rules: Dict[str, Dict[str, Any]] = None) -> str:
         """转换文件"""
         # 读取表格
         df = self.read_table(input_file, sheet_name)
-        
+
         # 转换为Lua
         lua_content = self.dataframe_to_lua_table(
-            df, table_name, use_first_row_as_keys, index_based, nested_mode
+            df, table_name, use_first_row_as_keys, index_based, nested_mode, nested_rules
         )
         
         # 输出文件路径
@@ -571,12 +662,16 @@ def list_configs(config_file):
 @click.option('--no-keys', is_flag=True, help='不使用列名作为键，使用数字索引')
 @click.option('--index-based', is_flag=True, help='生成基于索引的数组格式')
 @click.option('--nested', is_flag=True, help='启用嵌套结构解析模式')
+@click.option('--nested-col', multiple=True,
+              help='嵌套规则，可多次指定。"列名"=强制嵌套(子表头取首行); '
+                   '"列名:子头1,子头2"=强制嵌套并指定子表头(首行当数据); '
+                   '"!列名"=强制平铺。指定后自动启用嵌套模式')
 @click.option('--preview', is_flag=True, help='预览转换结果而不保存文件')
 @click.option('--feishu-app-id', help='飞书应用ID (用于读取飞书表格)')
 @click.option('--feishu-app-secret', help='飞书应用密钥 (用于读取飞书表格)')
 @click.option('--config-file', default='feishu_configs.json', help='飞书配置文件路径 (默认: feishu_configs.json)')
 @click.option('--config-name', default='default', help='使用的配置名称 (默认: default)')
-def convert(input_file, output, table_name, sheet, range, no_keys, index_based, nested, preview, feishu_app_id, feishu_app_secret, config_file, config_name):
+def convert(input_file, output, table_name, sheet, range, no_keys, index_based, nested, nested_col, preview, feishu_app_id, feishu_app_secret, config_file, config_name):
     """
     表格到Lua转换工具
     
@@ -623,7 +718,12 @@ def convert(input_file, output, table_name, sheet, range, no_keys, index_based, 
                 click.echo(f"📋 使用配置: {config_name}")
         
         converter = TableToLuaConverter(feishu_config)
-        
+
+        # 解析嵌套规则；指定了规则即自动启用嵌套模式
+        nested_rules = parse_nested_rules(list(nested_col))
+        if nested_rules:
+            nested = True
+
         if preview:
             # 预览模式
             if input_file.startswith('http') or (feishu_app_id and feishu_app_secret):
@@ -633,7 +733,7 @@ def convert(input_file, output, table_name, sheet, range, no_keys, index_based, 
                 # 本地文件
                 df = converter.read_table(input_file, sheet)
             lua_content = converter.dataframe_to_lua_table(
-                df, table_name, not no_keys, index_based, nested
+                df, table_name, not no_keys, index_based, nested, nested_rules
             )
             click.echo("预览转换结果:")
             click.echo("-" * 50)
@@ -646,7 +746,7 @@ def convert(input_file, output, table_name, sheet, range, no_keys, index_based, 
                 if not output:
                     output = f"{table_name}.lua"
                 lua_content = converter.dataframe_to_lua_table(
-                    df, table_name, not no_keys, index_based, nested
+                    df, table_name, not no_keys, index_based, nested, nested_rules
                 )
                 with open(output, 'w', encoding='utf-8') as f:
                     f.write(lua_content)
@@ -654,7 +754,7 @@ def convert(input_file, output, table_name, sheet, range, no_keys, index_based, 
             else:
                 # 本地文件转换
                 output_file = converter.convert_file(
-                    input_file, output, table_name, sheet, not no_keys, index_based, nested
+                    input_file, output, table_name, sheet, not no_keys, index_based, nested, nested_rules
                 )
             click.echo(f"✅ 转换完成!")
             click.echo(f"📁 输入文件: {input_file}")

@@ -11,7 +11,7 @@ import sys
 import json
 import threading
 from pathlib import Path
-from main import TableToLuaConverter, load_feishu_config
+from main import TableToLuaConverter, load_feishu_config, parse_nested_rules
 from feishu_api import FeishuConfig, FeishuAPIError, validate_feishu_config
 
 
@@ -28,7 +28,8 @@ class TableToLuaGUI:
         self.use_keys = tk.BooleanVar(value=True)
         self.index_based = tk.BooleanVar(value=False)
         self.nested_mode = tk.BooleanVar(value=False)
-        
+        self.nested_rules = tk.StringVar()
+
         # 飞书相关变量
         self.input_type = tk.StringVar(value="file")  # "file" 或 "feishu"
         self.feishu_app_id = tk.StringVar()
@@ -241,12 +242,18 @@ class TableToLuaGUI:
         ttk.Checkbutton(format_frame, text="嵌套结构模式", 
                        variable=self.nested_mode).grid(row=0, column=2, sticky=tk.W)
         
+        # 嵌套规则
+        ttk.Label(format_frame, text="嵌套规则:").grid(row=1, column=0, sticky=tk.W, pady=(8, 0))
+        ttk.Entry(format_frame, textvariable=self.nested_rules, width=50).grid(
+            row=1, column=1, columnspan=2, sticky=(tk.W, tk.E), padx=(10, 0), pady=(8, 0))
+
         # 说明文本
         help_text = ("• 使用列名作为键: 生成 {name = \"值\"} 格式\n"
                     "• 生成数组格式: 生成 {\"值1\", \"值2\"} 格式\n"
-                    "• 嵌套结构模式: 支持多级表头的嵌套表格结构")
+                    "• 嵌套结构模式: 支持多级表头的嵌套表格结构\n"
+                    "• 嵌套规则(分号分隔): 列名=强制嵌套; 列名:子头1,子头2=指定子表头(首行当数据); !列名=强制平铺")
         help_label = ttk.Label(format_frame, text=help_text, foreground="gray", font=('Arial', 9))
-        help_label.grid(row=1, column=0, columnspan=2, sticky=tk.W, pady=(5, 0))
+        help_label.grid(row=2, column=0, columnspan=4, sticky=tk.W, pady=(5, 0))
         
     def create_buttons_area(self, parent, row):
         """创建操作按钮区域"""
@@ -547,9 +554,10 @@ class TableToLuaGUI:
                 self.table_name.get().strip(),
                 self.use_keys.get(),
                 self.index_based.get(),
-                self.nested_mode.get()
+                self.nested_mode.get() or bool(self.nested_rules.get().strip()),
+                parse_nested_rules(self.nested_rules.get())
             )
-            
+
             # 显示预览
             self.preview_text.delete(1.0, tk.END)
             self.preview_text.insert(1.0, lua_content)
@@ -596,9 +604,10 @@ class TableToLuaGUI:
                 self.table_name.get().strip(),
                 self.use_keys.get(),
                 self.index_based.get(),
-                self.nested_mode.get()
+                self.nested_mode.get() or bool(self.nested_rules.get().strip()),
+                parse_nested_rules(self.nested_rules.get())
             )
-            
+
             # 保存文件
             with open(self.output_file.get(), 'w', encoding='utf-8') as f:
                 f.write(lua_content)
@@ -628,6 +637,7 @@ class TableToLuaGUI:
         self.use_keys.set(True)
         self.index_based.set(False)
         self.nested_mode.set(False)
+        self.nested_rules.set("")
         self.preview_text.delete(1.0, tk.END)
         self.update_status("已清空所有输入")
     
