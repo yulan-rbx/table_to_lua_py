@@ -3,6 +3,7 @@
 
 import type { Cell, DataFrame } from './dataframe';
 import {
+  extractSingleFields,
   isValidValue,
   parseNestedDataframe,
   type ConvertOptions,
@@ -58,6 +59,8 @@ interface FieldInfo {
   /** 出现该字段且值有效的记录数（用于推断可选性） */
   presentCount: number;
   isArray: boolean;
+  /** 单对象嵌套字段（非数组，但含子字段） */
+  isObject: boolean;
   subFields: Map<string, { types: Set<TsPrimitive>; presentCount: number }>;
   subItemCount: number;
 }
@@ -77,7 +80,25 @@ function safeVarName(tableName: string): string {
 function buildRecords(df: DataFrame, options: ConvertOptions): NestedRecord[] {
   if (options.nestedMode) {
     const nested = parseNestedDataframe(df, options.nestedRules);
-    if (nested !== null) return nested;
+    if (nested !== null) {
+      // 单对象模式字段：把对象数组合并为单个对象（后覆盖前）
+      const singles = extractSingleFields(options.nestedRules);
+      if (singles.size > 0) {
+        for (const record of nested) {
+          for (const name of singles) {
+            const v = record.get(name);
+            if (Array.isArray(v)) {
+              const merged = new Map<string, Cell>();
+              for (const item of v) {
+                for (const [k, val] of item) merged.set(k, val);
+              }
+              record.set(name, merged);
+            }
+          }
+        }
+      }
+      return nested;
+    }
   }
   const records: NestedRecord[] = [];
   for (const row of df.rows) {
@@ -97,7 +118,14 @@ function collectFields(records: NestedRecord[]): Map<string, FieldInfo> {
     for (const [key, value] of record) {
       let info = fields.get(key);
       if (!info) {
-        info = { types: new Set(), presentCount: 0, isArray: false, subFields: new Map(), subItemCount: 0 };
+        info = {
+          types: new Set(),
+          presentCount: 0,
+          isArray: false,
+          isObject: false,
+          subFields: new Map(),
+          subItemCount: 0,
+        };
         fields.set(key, info);
       }
       if (Array.isArray(value)) {
@@ -114,6 +142,20 @@ function collectFields(records: NestedRecord[]): Map<string, FieldInfo> {
             sub.types.add(convertValue(subVal).type);
             sub.presentCount += 1;
           }
+        }
+      } else if (value instanceof Map) {
+        // 单对象嵌套字段：含子字段但非数组
+        info.isObject = true;
+        info.presentCount += 1;
+        info.subItemCount += 1;
+        for (const [subKey, subVal] of value) {
+          let sub = info.subFields.get(subKey);
+          if (!sub) {
+            sub = { types: new Set(), presentCount: 0 };
+            info.subFields.set(subKey, sub);
+          }
+          sub.types.add(convertValue(subVal).type);
+          sub.presentCount += 1;
         }
       } else {
         info.types.add(convertValue(value).type);
@@ -187,6 +229,15 @@ export function dataframeToTsConfig(df: DataFrame, options: ConvertOptions): str
         }
         lines.push(`${pad(1)}${tsKey(key)}${optional}: { ${subParts.join('; ')} }[];`);
       }
+    } else if (info.isObject) {
+      // 单对象嵌套字段：输出为对象类型（非数组）
+      const subParts: string[] = [];
+      for (const [subKey, sub] of info.subFields) {
+        const subOptional = sub.presentCount < info.subItemCount ? '?' : '';
+        subParts.push(`${tsKey(subKey)}${subOptional}: ${unionOf(sub.types)}`);
+      }
+      const body = subParts.length > 0 ? ` { ${subParts.join('; ')} }` : ' Record<string, unknown>';
+      lines.push(`${pad(1)}${tsKey(key)}${optional}:${body};`);
     } else {
       lines.push(`${pad(1)}${tsKey(key)}${optional}: ${unionOf(info.types)};`);
     }
@@ -195,7 +246,7 @@ export function dataframeToTsConfig(df: DataFrame, options: ConvertOptions): str
   lines.push('');
   lines.push(`const ${varName}: ${itemType}[] = [`);
 
-  for (const record of records) {
+for (const record of records) {
     lines.push(`${pad(1)}{`);
     for (const [key, value] of record) {
       if (Array.isArray(value)) {
@@ -212,6 +263,13 @@ export function dataframeToTsConfig(df: DataFrame, options: ConvertOptions): str
           }
           lines.push(`${pad(2)}],`);
         }
+      } else if (value instanceof Map) {
+        // 单对象嵌套字段：输出为对象字面量
+        const parts: string[] = [];
+        for (const [subKey, subVal] of value) {
+          parts.push(`${tsKey(subKey)}: ${convertValue(subVal).literal}`);
+        }
+        lines.push(`${pad(2)}${tsKey(key)}: { ${parts.join(', ')} },`);
       } else {
         lines.push(`${pad(2)}${tsKey(key)}: ${convertValue(value).literal},`);
       }

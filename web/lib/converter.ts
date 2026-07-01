@@ -19,6 +19,8 @@ export interface ConvertOptions {
 export interface NestedRule {
   flat: boolean;
   subHeaders: string[] | null;
+  /** 单对象模式：该嵌套字段输出为单个对象（合并多行，后覆盖前）而非对象数组 */
+  single: boolean;
 }
 
 export type NestedRules = Map<string, NestedRule>;
@@ -29,6 +31,8 @@ export type NestedRules = Map<string, NestedRule>;
  *   列名              强制该列按嵌套解析（子表头取首行）
  *   列名:子头1,子头2   强制嵌套并手动指定子表头（首行直接当数据）
  *   !列名             强制平铺，禁止自动嵌套识别
+ *   ~列名             强制嵌套但输出为单个对象（而非对象数组），子表头取首行
+ *   ~列名:子头1,子头2  同上，手动指定子表头
  * 多条规则用分号或换行分隔；中文标点（：，；！）等同于英文。
  */
 export function parseNestedRules(text: string): NestedRules {
@@ -37,29 +41,45 @@ export function parseNestedRules(text: string): NestedRules {
   const normalized = text
     .replaceAll('：', ':')
     .replaceAll('，', ',')
-    .replaceAll('；', ';');
+    .replaceAll('；', ';')
+    .replaceAll('～', '~');
   for (const rawPart of normalized.split(/[;\n]/)) {
     const part = rawPart.trim();
     if (!part) continue;
     if (part.startsWith('!') || part.startsWith('！')) {
       const name = part.slice(1).trim();
-      if (name) rules.set(name, { flat: true, subHeaders: null });
+      if (name) rules.set(name, { flat: true, subHeaders: null, single: false });
       continue;
     }
-    if (part.includes(':')) {
-      const idx = part.indexOf(':');
-      const name = part.slice(0, idx).trim();
-      const subHeaders = part
+    let single = false;
+    let body = part;
+    if (body.startsWith('~')) {
+      single = true;
+      body = body.slice(1).trim();
+    }
+    if (body.includes(':')) {
+      const idx = body.indexOf(':');
+      const name = body.slice(0, idx).trim();
+      const subHeaders = body
         .slice(idx + 1)
         .split(',')
         .map((s) => s.trim())
         .filter(Boolean);
-      if (name && subHeaders.length > 0) rules.set(name, { flat: false, subHeaders });
+      if (name && subHeaders.length > 0) rules.set(name, { flat: false, subHeaders, single });
       continue;
     }
-    rules.set(part, { flat: false, subHeaders: null });
+    if (body) rules.set(body, { flat: false, subHeaders: null, single });
   }
   return rules;
+}
+
+/** 从规则表中提取"单对象"字段名集合 */
+export function extractSingleFields(rules?: NestedRules): Set<string> {
+  const set = new Set<string>();
+  rules?.forEach((rule, name) => {
+    if (rule.single) set.add(name);
+  });
+  return set;
 }
 
 export interface FormatOptions {
@@ -155,7 +175,7 @@ function keyValueLine(indent: string, key: string, luaValue: string): string {
     : `${indent}["${ck}"] = ${luaValue},`;
 }
 
-export type NestedRecord = Map<string, Cell | Map<string, Cell>[]>;
+export type NestedRecord = Map<string, Cell | Map<string, Cell>[] | Map<string, Cell>>;
 
 export interface NestedFieldInfo {
   name: string;
@@ -319,7 +339,8 @@ export function parseNestedDataframe(df: DataFrame, nestedRules?: NestedRules): 
 export function nestedDataToLuaTable(
   data: NestedRecord[],
   tableName = 'data',
-  fmt: FormatOptions = {}
+  fmt: FormatOptions = {},
+  singleFields: Set<string> = new Set()
 ): string {
   const { indentWidth = 4, headerComment = true } = fmt;
   const pad = (level: number) => ' '.repeat(indentWidth * level);
@@ -333,7 +354,19 @@ export function nestedDataToLuaTable(
     for (const [key, value] of item) {
       const ck = cleanKey(String(key));
       if (Array.isArray(value)) {
-        if (value.length === 0) {
+        if (singleFields.has(String(key))) {
+          // 单对象模式：合并所有子项（后覆盖前），输出为单个对象而非数组
+          const merged = new Map<string, Cell>();
+          for (const subItem of value) {
+            for (const [subKey, subVal] of subItem) merged.set(subKey, subVal);
+          }
+          lines.push(`${pad(2)}${ck} = {`);
+          for (const [subKey, subVal] of merged) {
+            const sck = cleanKey(String(subKey));
+            lines.push(`${pad(3)}${sck} = ${convertValueToLua(subVal)},`);
+          }
+          lines.push(`${pad(2)}},`);
+        } else if (value.length === 0) {
           lines.push(`${pad(2)}${ck} = {},`);
         } else {
           // 统一作为数组输出（单元素也包一层，保证同字段类型一致）
@@ -348,6 +381,14 @@ export function nestedDataToLuaTable(
           }
           lines.push(`${pad(2)}},`);
         }
+      } else if (value instanceof Map) {
+        // 单对象嵌套字段（已合并为 Map）：输出为单个对象
+        lines.push(`${pad(2)}${ck} = {`);
+        for (const [subKey, subVal] of value) {
+          const sck = cleanKey(String(subKey));
+          lines.push(`${pad(3)}${sck} = ${convertValueToLua(subVal)},`);
+        }
+        lines.push(`${pad(2)}},`);
       } else {
         lines.push(keyValueLine(pad(2), String(key), convertValueToLua(value)));
       }
@@ -369,7 +410,12 @@ export function dataframeToLuaTable(df: DataFrame, options: ConvertOptions): str
   if (nestedMode) {
     const nestedData = parseNestedDataframe(df, nestedRules);
     if (nestedData !== null) {
-      return nestedDataToLuaTable(nestedData, tableName, { indentWidth, headerComment });
+      return nestedDataToLuaTable(
+        nestedData,
+        tableName,
+        { indentWidth, headerComment },
+        extractSingleFields(nestedRules)
+      );
     }
   }
 

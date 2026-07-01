@@ -96,9 +96,69 @@ describe('嵌套规则（自定义强制嵌套/平铺，与 Python 基准逐字�
 
   it('规则解析：中文标点、换行分隔、! 前缀', () => {
     const rules = parseNestedRules('buff\nrewards：itemid，num；!extra');
-    expect(rules.get('buff')).toEqual({ flat: false, subHeaders: null });
-    expect(rules.get('rewards')).toEqual({ flat: false, subHeaders: ['itemid', 'num'] });
-    expect(rules.get('extra')).toEqual({ flat: true, subHeaders: null });
+    expect(rules.get('buff')).toEqual({ flat: false, subHeaders: null, single: false });
+    expect(rules.get('rewards')).toEqual({ flat: false, subHeaders: ['itemid', 'num'], single: false });
+    expect(rules.get('extra')).toEqual({ flat: true, subHeaders: null, single: false });
+  });
+
+  it('规则解析：~ 前缀单对象模式（含手动子表头）', () => {
+    const rules = parseNestedRules('~freereward\n~premiumreward:type,id,num');
+    expect(rules.get('freereward')).toEqual({ flat: false, subHeaders: null, single: true });
+    expect(rules.get('premiumreward')).toEqual({
+      flat: false,
+      subHeaders: ['type', 'id', 'num'],
+      single: true,
+    });
+  });
+});
+
+describe('单对象嵌套模式（~ 前缀，输出为单个对象而非对象数组）', () => {
+  it('指定字段合并为单个对象，其余字段保持数组', () => {
+    const df = {
+      columns: ['id', 'level', 'exp', 'freereward', '', '', 'premiumreward', '', ''],
+      rows: [
+        [1, 1, 1000, 'reward_type', 'reward_id', 'reward_value', 'reward_type', 'reward_id', 'reward_value'],
+        [null, null, null, 'Potion', 2, 2, 'Potion', 3, 2],
+      ],
+    };
+    const rules = parseNestedRules('~freereward');
+    const out = dataframeToLuaTable(df, {
+      tableName: 'data',
+      useFirstRowAsKeys: true,
+      indexBased: false,
+      nestedMode: true,
+      nestedRules: rules,
+    });
+    // freereward 输出为单个对象（无额外 { } 包装层）
+    expect(out).toContain('freereward = {\n            reward_type = "Potion",\n            reward_id = 2,\n            reward_value = 2,\n        },');
+    // premiumreward 仍输出为对象数组（带额外 { } 包装层）
+    expect(out).toContain('premiumreward = {\n            {\n                reward_type = "Potion",\n                reward_id = 3,\n                reward_value = 2,\n            },\n        },');
+    // 不应出现 freereward 后紧跟两层 {
+    expect(out).not.toMatch(/freereward = \{\n            \{/);
+  });
+
+  it('多行贡献同一记录时单对象字段按后覆盖前合并', () => {
+    const df = {
+      columns: ['id', 'bonus', '', ''],
+      rows: [
+        [1, 'type', 'val', 'tag'],
+        [null, 'A', 10, 'x'],
+        [null, 'A', 20, 'y'],
+      ],
+    };
+    const rules = parseNestedRules('~bonus');
+    const out = dataframeToLuaTable(df, {
+      tableName: 'data',
+      useFirstRowAsKeys: true,
+      indexBased: false,
+      nestedMode: true,
+      nestedRules: rules,
+    });
+    // 后覆盖前：val=20, tag=y
+    expect(out).toContain('val = 20,');
+    expect(out).toContain('tag = "y",');
+    // 单对象：不出现数组双层 {
+    expect(out).not.toMatch(/bonus = \{\n            \{/);
   });
 });
 

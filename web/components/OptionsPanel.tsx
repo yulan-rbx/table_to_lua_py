@@ -64,12 +64,12 @@ export default function OptionsPanel({ options, onChange }: Props) {
           <textarea
             value={options.nested_rules}
             onChange={(e) => onChange({ ...options, nested_rules: e.target.value })}
-            rows={2}
-            placeholder={'rewards            强制按嵌套解析（子表头取首行）\nrewards:id,num     指定子表头（首行直接当数据）；!列名 强制平铺'}
+            rows={3}
+            placeholder={'rewards            强制按嵌套解析（子表头取首行）\nrewards:id,num     指定子表头（首行直接当数据）；!列名 强制平铺\n~freereward        单对象模式：输出为单个对象（而非对象数组）'}
             className="mt-1 w-full rounded-md border border-zinc-600 bg-zinc-900 px-2 py-1.5 font-mono text-xs text-zinc-100 placeholder:text-zinc-600"
           />
           <span className="mt-0.5 block text-[11px] leading-4 text-zinc-500">
-            列名 = 强制嵌套；列名:子头1,子头2 = 手动指定子表头（首行当数据）；!列名 = 强制平铺
+            列名 = 强制嵌套；列名:子头1,子头2 = 手动指定子表头（首行当数据）；!列名 = 强制平铺；~列名 = 单对象模式（合并为单个对象，后覆盖前）
           </span>
         </label>
       )}
