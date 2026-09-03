@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import {
-  FeishuAPIError,
+  errorMessage,
   getSheets,
   getTenantAccessToken,
   readRange,
@@ -16,7 +16,7 @@ export async function POST(req: Request) {
     const spreadsheetToken = resolveSpreadsheetToken(url);
     const token = await getTenantAccessToken(appId, appSecret);
 
-    // range 拼接规则与 Python 版一致：无 sheetId 取第一个工作表；不含 "!" 时拼 sheetId 前缀
+    // range 拼接规则：无 sheetId 取第一个工作表；range 留空 = 整张工作表；不含 "!" 时拼 sheetId 前缀
     let sid: string = sheetId || '';
     if (!sid) {
       const sheets = await getSheets(token, spreadsheetToken);
@@ -25,15 +25,19 @@ export async function POST(req: Request) {
       }
       sid = sheets[0].sheetId;
     }
-    let rangeSpec: string = range || 'A:Z';
-    if (!rangeSpec.includes('!')) {
-      rangeSpec = `${sid}!${rangeSpec}`;
+    const trimmed = String(range ?? '').trim();
+    let rangeSpec: string;
+    if (!trimmed) {
+      rangeSpec = sid;
+    } else if (trimmed.includes('!')) {
+      rangeSpec = trimmed;
+    } else {
+      rangeSpec = `${sid}!${trimmed}`;
     }
 
     const values = await readRange(token, spreadsheetToken, rangeSpec);
     return NextResponse.json({ values });
   } catch (e) {
-    const msg = e instanceof FeishuAPIError ? e.message : '网络请求失败';
-    return NextResponse.json({ error: msg }, { status: 502 });
+    return NextResponse.json({ error: errorMessage(e) }, { status: 502 });
   }
 }

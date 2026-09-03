@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { DataFrame } from '@/lib/dataframe';
 import { analyzeColumnStructure, dataframeToLuaTable, parseNestedRules } from '@/lib/converter';
 import { dataframeToTsConfig } from '@/lib/typescript';
+import { dataframeToJson } from '@/lib/json';
 import {
   DEFAULT_FEISHU_CONFIGS,
   DEFAULT_OPTIONS,
@@ -11,9 +12,19 @@ import {
   loadOptions,
   saveFeishuConfigs,
   saveOptions,
+  tableNameFromSheetTitle,
   type AppOptions,
   type FeishuConfigs,
 } from '@/lib/config';
+import {
+  EMPTY_FEISHU_SESSION,
+  findHistory,
+  loadFeishuHistory,
+  saveFeishuHistory,
+  sessionFromHistory,
+  type FeishuHistoryEntry,
+  type FeishuSession,
+} from '@/lib/feishu-history';
 import SourcePanel, { type SourceTab } from './SourcePanel';
 import OptionsPanel from './OptionsPanel';
 import FeishuPanel from './FeishuPanel';
@@ -30,11 +41,19 @@ export default function App() {
   const [sourceName, setSourceName] = useState('');
   const [error, setError] = useState('');
   const [managerOpen, setManagerOpen] = useState(false);
+  // 飞书面板状态放在这里：切换数据源 tab 时 FeishuPanel 会卸载，状态不能丢
+  const [feishuHistory, setFeishuHistory] = useState<FeishuHistoryEntry[]>([]);
+  const [feishuSession, setFeishuSession] = useState<FeishuSession>(EMPTY_FEISHU_SESSION);
 
   // localStorage 仅在客户端可用，挂载后加载
   useEffect(() => {
-    setOptions(loadOptions());
+    const opts = loadOptions();
+    const history = loadFeishuHistory();
+    setOptions(opts);
     setConfigs(loadFeishuConfigs());
+    setFeishuHistory(history);
+    const last = opts.feishu_last_token ? findHistory(history, opts.feishu_last_token) : undefined;
+    if (last) setFeishuSession(sessionFromHistory(last));
     setHydrated(true);
   }, []);
 
@@ -46,10 +65,20 @@ export default function App() {
     if (hydrated) saveFeishuConfigs(configs);
   }, [configs, hydrated]);
 
-  const handleData = (newDf: DataFrame, name: string) => {
+  useEffect(() => {
+    if (hydrated) saveFeishuHistory(feishuHistory);
+  }, [feishuHistory, hydrated]);
+
+  const patchOptions = (patch: Partial<AppOptions>) => setOptions((o) => ({ ...o, ...patch }));
+
+  const handleData = (newDf: DataFrame, name: string, sheetTitle?: string) => {
     setDf(newDf);
     setSourceName(name);
     setError('');
+    if (options.sheet_name_as_table && sheetTitle) {
+      const tableName = tableNameFromSheetTitle(sheetTitle);
+      if (tableName) patchOptions({ table_name: tableName });
+    }
   };
 
   const nestedRules = useMemo(() => parseNestedRules(options.nested_rules), [options.nested_rules]);
@@ -75,6 +104,23 @@ export default function App() {
     if (!df) return '';
     try {
       return dataframeToTsConfig(df, {
+        tableName: options.table_name || 'data',
+        useFirstRowAsKeys: options.format === 'keys',
+        indexBased: options.format === 'array',
+        nestedMode: options.nested_mode,
+        indentWidth: options.indent_width,
+        headerComment: options.header_comment,
+        nestedRules,
+      });
+    } catch (e) {
+      return `// 转换出错: ${e instanceof Error ? e.message : String(e)}`;
+    }
+  }, [df, options.table_name, options.format, options.nested_mode, options.indent_width, options.header_comment, nestedRules]);
+
+  const json = useMemo(() => {
+    if (!df) return '';
+    try {
+      return dataframeToJson(df, {
         tableName: options.table_name || 'data',
         useFirstRowAsKeys: options.format === 'keys',
         indexBased: options.format === 'array',
@@ -130,11 +176,15 @@ export default function App() {
               <FeishuPanel
                 configs={configs}
                 options={options}
-                onOptionsChange={setOptions}
+                onOptionsPatch={patchOptions}
                 onConfigsChange={setConfigs}
                 onData={handleData}
                 onError={setError}
                 onOpenConfigManager={() => setManagerOpen(true)}
+                history={feishuHistory}
+                setHistory={setFeishuHistory}
+                session={feishuSession}
+                setSession={setFeishuSession}
               />
             }
           />
@@ -154,6 +204,7 @@ export default function App() {
           <PreviewPanel
             lua={lua}
             ts={ts}
+            json={json}
             tableName={options.table_name}
             rowCount={df ? df.rows.length : null}
             colCount={df ? df.columns.length : null}
@@ -166,8 +217,10 @@ export default function App() {
         onClose={() => setManagerOpen(false)}
         configs={configs}
         options={options}
+        history={feishuHistory}
         onConfigsChange={setConfigs}
         onOptionsChange={setOptions}
+        onHistoryChange={setFeishuHistory}
       />
 
       <footer className="text-center text-xs text-zinc-600">

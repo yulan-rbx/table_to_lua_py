@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { FeishuAPIError, getTenantAccessToken } from '@/lib/server/feishu';
+import { errorMessage, getTenantAccessToken } from '@/lib/server/feishu';
 
 export async function POST(req: Request) {
   try {
@@ -10,7 +10,6 @@ export async function POST(req: Request) {
     await getTenantAccessToken(appId, appSecret);
     return NextResponse.json({ ok: true });
   } catch (e) {
-    const msg = e instanceof FeishuAPIError ? e.message : '网络请求失败';
-    return NextResponse.json({ ok: false, error: msg }, { status: 502 });
+    return NextResponse.json({ ok: false, error: errorMessage(e) }, { status: 502 });
   }
 }

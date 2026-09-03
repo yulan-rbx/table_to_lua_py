@@ -2,13 +2,8 @@
 // 仅为 web 端新增能力，无需与 Python 基准对齐
 
 import type { Cell, DataFrame } from './dataframe';
-import {
-  extractSingleFields,
-  isValidValue,
-  parseNestedDataframe,
-  type ConvertOptions,
-  type NestedRecord,
-} from './converter';
+import { isValidValue, type ConvertOptions, type NestedRecord } from './converter';
+import { buildRecords, cleanKey, useRecordForm } from './records';
 
 const RE_NUMBER = /^[+-]?(?:\d+\.?\d*|\.?\d+)(?:[eE][+-]?\d+)?$/;
 const RE_IDENTIFIER = /^[\p{L}_$][\p{L}\p{N}_$]*$/u;
@@ -22,10 +17,6 @@ const TS_KEYWORDS = new Set([
 ]);
 
 type TsPrimitive = 'number' | 'string' | 'boolean';
-
-function cleanKey(key: string): string {
-  return key.replaceAll(' ', '_').replaceAll('-', '_');
-}
 
 function isPlainTsKey(key: string): boolean {
   return RE_IDENTIFIER.test(key) && !TS_KEYWORDS.has(key);
@@ -74,42 +65,6 @@ function typeNameFromTable(tableName: string): string {
 function safeVarName(tableName: string): string {
   const ck = cleanKey(tableName);
   return isPlainTsKey(ck) ? ck : 'data';
-}
-
-/** 将 DataFrame 统一整理为记录列表（复用嵌套解析；平铺时每行一条记录，跳过空值） */
-function buildRecords(df: DataFrame, options: ConvertOptions): NestedRecord[] {
-  if (options.nestedMode) {
-    const nested = parseNestedDataframe(df, options.nestedRules);
-    if (nested !== null) {
-      // 单对象模式字段：把对象数组合并为单个对象（后覆盖前）
-      const singles = extractSingleFields(options.nestedRules);
-      if (singles.size > 0) {
-        for (const record of nested) {
-          for (const name of singles) {
-            const v = record.get(name);
-            if (Array.isArray(v)) {
-              const merged = new Map<string, Cell>();
-              for (const item of v) {
-                for (const [k, val] of item) merged.set(k, val);
-              }
-              record.set(name, merged);
-            }
-          }
-        }
-      }
-      return nested;
-    }
-  }
-  const records: NestedRecord[] = [];
-  for (const row of df.rows) {
-    const record: NestedRecord = new Map();
-    df.columns.forEach((col, i) => {
-      const val = row[i];
-      if (isValidValue(val)) record.set(String(col), val);
-    });
-    records.push(record);
-  }
-  return records;
 }
 
 function collectFields(records: NestedRecord[]): Map<string, FieldInfo> {
@@ -175,12 +130,9 @@ export function dataframeToTsConfig(df: DataFrame, options: ConvertOptions): str
   const pad = (level: number) => ' '.repeat(indentWidth * level);
   const varName = safeVarName(tableName || 'data');
 
-  const useRecordForm =
-    options.useFirstRowAsKeys || (options.nestedMode && parseNestedDataframe(df, options.nestedRules) !== null);
-
   const lines: string[] = [];
 
-  if (!useRecordForm) {
+  if (!useRecordForm(df, options)) {
     // array / index 格式：二维数组
     const cellTypes = new Set<TsPrimitive>();
     let hasNull = false;

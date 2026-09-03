@@ -10,7 +10,7 @@ export type SourceTab = 'file' | 'paste' | 'feishu';
 interface Props {
   tab: SourceTab;
   onTabChange: (tab: SourceTab) => void;
-  onData: (df: DataFrame, sourceName: string) => void;
+  onData: (df: DataFrame, sourceName: string, sheetTitle?: string) => void;
   onError: (msg: string) => void;
   feishuPanel: React.ReactNode;
 }
@@ -35,7 +35,7 @@ export default function SourcePanel({ tab, onTabChange, onData, onError, feishuP
         setExcelWb(wb);
         const sheet = wb.sheetNames[0] ?? '';
         setExcelSheet(sheet);
-        onData(sheetToDataFrame(wb, sheet), file.name);
+        onData(sheetToDataFrame(wb, sheet), `${file.name} / ${sheet}`, sheet);
       } else {
         onError(`不支持的文件格式，支持: .csv, .xlsx, .xls`);
       }
@@ -125,7 +125,7 @@ export default function SourcePanel({ tab, onTabChange, onData, onError, feishuP
                 value={excelSheet}
                 onChange={(e) => {
                   setExcelSheet(e.target.value);
-                  onData(sheetToDataFrame(excelWb, e.target.value), fileName);
+                  onData(sheetToDataFrame(excelWb, e.target.value), `${fileName} / ${e.target.value}`, e.target.value);
                 }}
                 className="mt-1 w-full rounded-md border border-zinc-600 bg-zinc-900 px-2 py-1.5 text-sm text-zinc-100"
               >

@@ -12,6 +12,12 @@ export interface FeishuSheetInfo {
   title: string;
 }
 
+export interface FeishuSheetsResult {
+  spreadsheetToken: string;
+  title: string;
+  sheets: FeishuSheetInfo[];
+}
+
 async function post<T>(path: string, body: unknown): Promise<T> {
   const resp = await fetch(path, {
     method: 'POST',
@@ -32,9 +38,13 @@ export async function validateFeishuConfig(cred: FeishuCredentials): Promise<voi
 export async function fetchFeishuSheets(
   cred: FeishuCredentials,
   url: string
-): Promise<FeishuSheetInfo[]> {
-  const data = await post<{ sheets: FeishuSheetInfo[] }>('/api/feishu/sheets', { ...cred, url });
-  return data.sheets;
+): Promise<FeishuSheetsResult> {
+  const data = await post<Partial<FeishuSheetsResult>>('/api/feishu/sheets', { ...cred, url });
+  return {
+    spreadsheetToken: data.spreadsheetToken ?? '',
+    title: data.title ?? '',
+    sheets: data.sheets ?? [],
+  };
 }
 
 export async function fetchFeishuData(

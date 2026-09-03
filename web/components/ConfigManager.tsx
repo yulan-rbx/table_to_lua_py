@@ -8,14 +8,17 @@ import {
   type AppOptions,
   type FeishuConfigs,
 } from '@/lib/config';
+import { mergeHistory, type FeishuHistoryEntry } from '@/lib/feishu-history';
 
 interface Props {
   open: boolean;
   onClose: () => void;
   configs: FeishuConfigs;
   options: AppOptions;
+  history: FeishuHistoryEntry[];
   onConfigsChange: (configs: FeishuConfigs) => void;
   onOptionsChange: (options: AppOptions) => void;
+  onHistoryChange: (history: FeishuHistoryEntry[]) => void;
 }
 
 export default function ConfigManager({
@@ -23,8 +26,10 @@ export default function ConfigManager({
   onClose,
   configs,
   options,
+  history,
   onConfigsChange,
   onOptionsChange,
+  onHistoryChange,
 }: Props) {
   const importInputRef = useRef<HTMLInputElement>(null);
   const [selected, setSelected] = useState<string>(Object.keys(configs)[0] ?? '');
@@ -79,15 +84,21 @@ export default function ConfigManager({
       const summary = [
         importedNames.length > 0 ? `${importedNames.length} 套飞书配置（${importedNames.join(', ')}）` : '',
         result.options ? '转换选项' : '',
+        result.feishu_history && result.feishu_history.length > 0
+          ? `${result.feishu_history.length} 条飞书表格历史`
+          : '',
       ]
         .filter(Boolean)
-        .join(' 和 ');
+        .join('、');
       if (!confirm(`将导入 ${summary}。同名配置会被覆盖，继续？`)) return;
       if (result.feishu_configs) {
         onConfigsChange({ ...configs, ...result.feishu_configs });
       }
       if (result.options) {
         onOptionsChange(result.options);
+      }
+      if (result.feishu_history && result.feishu_history.length > 0) {
+        onHistoryChange(mergeHistory(history, result.feishu_history));
       }
       setMsg('✅ 导入成功');
     } catch (e) {
@@ -206,7 +217,7 @@ export default function ConfigManager({
         <div className="mt-5 space-y-2 border-t border-zinc-700 pt-4">
           <div className="flex flex-wrap items-center gap-2">
             <button
-              onClick={() => downloadJson('table-to-lua-config.json', buildExportBundle(configs, options))}
+              onClick={() => downloadJson('table-to-lua-config.json', buildExportBundle(configs, options, history))}
               className="rounded-md bg-emerald-600 px-3 py-1.5 text-xs text-white hover:bg-emerald-500"
             >
               导出全部配置
@@ -237,7 +248,7 @@ export default function ConfigManager({
             {msg && <span className="text-xs text-zinc-300">{msg}</span>}
           </div>
           <p className="text-xs text-zinc-500">
-            导出的「飞书配置」与 Python 版 feishu_configs.json 格式一致，可直接给 CLI 使用；导入同时支持两种格式。
+            「导出全部配置」包含飞书表格历史；「飞书配置」与 Python 版 feishu_configs.json 格式一致，可直接给 CLI 使用；导入同时支持两种格式。
           </p>
         </div>
       </div>

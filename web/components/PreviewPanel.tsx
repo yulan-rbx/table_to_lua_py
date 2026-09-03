@@ -6,19 +6,21 @@ import { downloadText } from '@/lib/config';
 interface Props {
   lua: string;
   ts: string;
+  json: string;
   tableName: string;
   rowCount: number | null;
   colCount: number | null;
 }
 
-type PreviewMode = 'lua' | 'ts';
+type PreviewMode = 'lua' | 'ts' | 'json';
 
-export default function PreviewPanel({ lua, ts, tableName, rowCount, colCount }: Props) {
+export default function PreviewPanel({ lua, ts, json, tableName, rowCount, colCount }: Props) {
   const [copied, setCopied] = useState(false);
   const [mode, setMode] = useState<PreviewMode>('lua');
 
-  const content = mode === 'lua' ? lua : ts;
-  const ext = mode === 'lua' ? 'lua' : 'ts';
+  const content = mode === 'lua' ? lua : mode === 'ts' ? ts : json;
+  const ext = mode;
+  const colorCls = mode === 'lua' ? 'text-emerald-300' : mode === 'ts' ? 'text-sky-300' : 'text-amber-200';
 
   const copy = async () => {
     await navigator.clipboard.writeText(content);
@@ -29,6 +31,7 @@ export default function PreviewPanel({ lua, ts, tableName, rowCount, colCount }:
   const tabs: { key: PreviewMode; label: string }[] = [
     { key: 'lua', label: 'Lua' },
     { key: 'ts', label: 'TypeScript' },
+    { key: 'json', label: 'JSON' },
   ];
 
   return (
@@ -72,9 +75,7 @@ export default function PreviewPanel({ lua, ts, tableName, rowCount, colCount }:
         </div>
       </div>
       <pre
-        className={`min-h-[200px] flex-1 overflow-auto rounded-lg border border-zinc-700 bg-zinc-900 p-4 text-xs leading-5 max-h-[70vh] lg:max-h-none ${
-          mode === 'lua' ? 'text-emerald-300' : 'text-sky-300'
-        }`}
+        className={`min-h-[200px] flex-1 overflow-auto rounded-lg border border-zinc-700 bg-zinc-900 p-4 text-xs leading-5 max-h-[70vh] lg:max-h-none ${colorCls}`}
       >
         {content || '— 选择数据源后这里会显示转换结果 —'}
       </pre>

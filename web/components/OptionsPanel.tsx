@@ -28,6 +28,17 @@ export default function OptionsPanel({ options, onChange }: Props) {
         />
       </label>
 
+      <label className="flex items-center gap-2 text-xs text-zinc-400">
+        <input
+          type="checkbox"
+          checked={options.sheet_name_as_table}
+          onChange={(e) => onChange({ ...options, sheet_name_as_table: e.target.checked })}
+          className="accent-emerald-600"
+        />
+        读取飞书 / Excel 工作表时自动用工作表名作为表名
+        <span className="text-[10px] text-zinc-500">（只保留字母数字下划线，纯中文名不生效）</span>
+      </label>
+
       <div className="text-xs text-zinc-400">
         输出格式
         <div className="mt-1 flex gap-2">

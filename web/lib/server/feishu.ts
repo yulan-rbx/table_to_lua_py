@@ -1,6 +1,9 @@
 // 服务端飞书 API 封装，移植自 ../feishu_api.py
 // 凭据随请求传入，不落盘、不打日志；token 做 best-effort 热实例缓存
 
+import { createHash } from 'node:crypto';
+import { tryResolveSpreadsheetToken } from '../feishu-url';
+
 const BASE_URL = 'https://open.feishu.cn';
 
 export class FeishuAPIError extends Error {}
@@ -12,8 +15,14 @@ interface CachedToken {
 
 const tokenCache = new Map<string, CachedToken>();
 
+/** 缓存键同时绑定 appId 与 secret，换 secret 后不会复用旧 token；secret 只以哈希形式驻留内存 */
+function cacheKey(appId: string, appSecret: string): string {
+  return `${appId}:${createHash('sha256').update(appSecret).digest('hex')}`;
+}
+
 export async function getTenantAccessToken(appId: string, appSecret: string): Promise<string> {
-  const cached = tokenCache.get(appId);
+  const key = cacheKey(appId, appSecret);
+  const cached = tokenCache.get(key);
   if (cached && Date.now() < cached.expiresAt) {
     return cached.token;
   }
@@ -29,7 +38,7 @@ export async function getTenantAccessToken(appId: string, appSecret: string): Pr
   }
   const token = data.tenant_access_token as string;
   // 提前5分钟过期
-  tokenCache.set(appId, { token, expiresAt: Date.now() + (data.expire - 300) * 1000 });
+  tokenCache.set(key, { token, expiresAt: Date.now() + (data.expire - 300) * 1000 });
   return token;
 }
 
@@ -65,6 +74,19 @@ export async function getSheets(token: string, spreadsheetToken: string): Promis
   }));
 }
 
+/** 表格文件名；获取失败返回空串，不阻断主流程 */
+export async function getSpreadsheetTitle(token: string, spreadsheetToken: string): Promise<string> {
+  try {
+    const data = await feishuRequest(token, `/open-apis/sheets/v3/spreadsheets/${spreadsheetToken}`);
+    const spreadsheet = (data.data as Record<string, unknown>)?.spreadsheet as
+      | Record<string, unknown>
+      | undefined;
+    return String(spreadsheet?.title ?? '');
+  } catch {
+    return '';
+  }
+}
+
 export async function readRange(
   token: string,
   spreadsheetToken: string,
@@ -83,22 +105,16 @@ export async function readRange(
   return (valueRange?.values as unknown[][]) ?? [];
 }
 
-/** 从飞书表格 URL 中提取 spreadsheet_token（正则与 Python 版一致） */
-export function parseSpreadsheetUrl(url: string): string | null {
-  const patterns = [/\/sheets\/([a-zA-Z0-9]+)/, /spreadsheetToken=([a-zA-Z0-9]+)/, /\/([a-zA-Z0-9]{20,})/];
-  for (const pattern of patterns) {
-    const match = url.match(pattern);
-    if (match) return match[1];
-  }
-  return null;
-}
-
 /** URL 或裸 token → spreadsheet_token */
 export function resolveSpreadsheetToken(urlOrToken: string): string {
-  if (urlOrToken.startsWith('http')) {
-    const token = parseSpreadsheetUrl(urlOrToken);
-    if (!token) throw new FeishuAPIError('无法从URL中提取表格token');
-    return token;
-  }
-  return urlOrToken.trim();
+  const token = tryResolveSpreadsheetToken(urlOrToken);
+  if (!token) throw new FeishuAPIError('无法从URL中提取表格token');
+  return token;
+}
+
+/** 路由统一错误文案：飞书业务错误原样返回，其余附上异常信息便于排查（不含凭据） */
+export function errorMessage(e: unknown): string {
+  if (e instanceof FeishuAPIError) return e.message;
+  const detail = e instanceof Error ? e.message : String(e);
+  return detail ? `网络请求失败: ${detail}` : '网络请求失败';
 }

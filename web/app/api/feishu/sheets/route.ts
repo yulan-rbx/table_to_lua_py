@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
 import {
-  FeishuAPIError,
+  errorMessage,
   getSheets,
+  getSpreadsheetTitle,
   getTenantAccessToken,
   resolveSpreadsheetToken,
 } from '@/lib/server/feishu';
@@ -14,10 +15,12 @@ export async function POST(req: Request) {
     }
     const spreadsheetToken = resolveSpreadsheetToken(url);
     const token = await getTenantAccessToken(appId, appSecret);
-    const sheets = await getSheets(token, spreadsheetToken);
-    return NextResponse.json({ spreadsheetToken, sheets });
+    const [sheets, title] = await Promise.all([
+      getSheets(token, spreadsheetToken),
+      getSpreadsheetTitle(token, spreadsheetToken),
+    ]);
+    return NextResponse.json({ spreadsheetToken, title, sheets });
   } catch (e) {
-    const msg = e instanceof FeishuAPIError ? e.message : '网络请求失败';
-    return NextResponse.json({ error: msg }, { status: 502 });
+    return NextResponse.json({ error: errorMessage(e) }, { status: 502 });
   }
 }
