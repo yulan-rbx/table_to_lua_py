@@ -141,6 +141,35 @@ export function isEmptyColumnName(colRaw: Cell | undefined): boolean {
   );
 }
 
+/**
+ * Roblox 数据类型字面量（仅 Lua/Luau 导出生效，TS/JSON 仍按普通字符串输出）。
+ * 单元格文本形如 `类型(数字, 数字, ...)` 且参数个数合法时，输出为构造调用而非字符串：
+ *   Vector3(2,2,2)       → Vector3.new(2,2,2)
+ *   Color3(102,101,100)  → Color3.fromRGB(102,101,100)
+ */
+const ROBLOX_CONSTRUCTORS: Record<string, { ctor: string; arity: number[] }> = {
+  Vector3: { ctor: 'Vector3.new', arity: [3] },
+  Vector2: { ctor: 'Vector2.new', arity: [2] },
+  Color3: { ctor: 'Color3.fromRGB', arity: [3] },
+  UDim: { ctor: 'UDim.new', arity: [2] },
+  UDim2: { ctor: 'UDim2.new', arity: [4] },
+  CFrame: { ctor: 'CFrame.new', arity: [3, 12] },
+};
+const RE_ROBLOX_LITERAL = /^([A-Za-z][A-Za-z0-9]*)\s*\((.*)\)$/s;
+
+/** 识别 Roblox 数据类型字面量，不匹配返回 null（中文括号/逗号等同于英文） */
+export function convertRobloxLiteral(text: string): string | null {
+  const normalized = text.trim().replaceAll('（', '(').replaceAll('）', ')').replaceAll('，', ',');
+  const m = RE_ROBLOX_LITERAL.exec(normalized);
+  if (!m) return null;
+  const spec = ROBLOX_CONSTRUCTORS[m[1]];
+  if (!spec) return null;
+  const args = m[2].split(',').map((s) => s.trim());
+  if (!spec.arity.includes(args.length)) return null;
+  if (!args.every((a) => RE_NUMBER.test(a))) return null;
+  return `${spec.ctor}(${args.join(',')})`;
+}
+
 export function convertValueToLua(value: Cell): string {
   if (!isValidValue(value)) return 'nil';
   if (typeof value === 'boolean') return value ? 'true' : 'false';
@@ -152,6 +181,8 @@ export function convertValueToLua(value: Cell): string {
   }
   const s = value.trim();
   if (RE_NUMBER.test(s)) return s;
+  const robloxLiteral = convertRobloxLiteral(s);
+  if (robloxLiteral !== null) return robloxLiteral;
   const escaped = value
     .replaceAll('\\', '\\\\')
     .replaceAll('"', '\\"')

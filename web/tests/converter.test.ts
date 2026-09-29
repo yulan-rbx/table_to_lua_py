@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { parseCsvText, decodeCsvBuffer } from '../lib/csv';
 import {
   analyzeColumnStructure,
+  convertValueToLua,
   dataframeToLuaTable,
   isRepeatedHeaderRow,
   isSubHeaderToken,
@@ -220,5 +221,34 @@ describe('子表头判定（确定性规则）', () => {
     expect(structure!.nestedFields).toEqual([
       { name: 'items', cols: [1, 2, 3], subHeaders: ['type', 'num', 'tag'] },
     ]);
+  });
+});
+
+describe('Roblox 数据类型字面量（仅 Lua 导出）', () => {
+  it('Vector3 / Color3 等转为构造调用', () => {
+    expect(convertValueToLua('Vector3(2,2,2)')).toBe('Vector3.new(2,2,2)');
+    expect(convertValueToLua('Color3(102,101,100)')).toBe('Color3.fromRGB(102,101,100)');
+    expect(convertValueToLua(' Vector3( 1.5, -2 , 0 ) ')).toBe('Vector3.new(1.5,-2,0)');
+    expect(convertValueToLua('Vector2(1,2)')).toBe('Vector2.new(1,2)');
+    expect(convertValueToLua('UDim2(0,100,0.5,0)')).toBe('UDim2.new(0,100,0.5,0)');
+    expect(convertValueToLua('CFrame(0,5,0)')).toBe('CFrame.new(0,5,0)');
+    expect(convertValueToLua('Color3（255，0，0）')).toBe('Color3.fromRGB(255,0,0)');
+  });
+
+  it('参数个数不对、非数字参数或未知类型仍按字符串输出', () => {
+    expect(convertValueToLua('Vector3(1,2)')).toBe('"Vector3(1,2)"');
+    expect(convertValueToLua('Vector3(a,b,c)')).toBe('"Vector3(a,b,c)"');
+    expect(convertValueToLua('Color3()')).toBe('"Color3()"');
+    expect(convertValueToLua('Foo(1,2,3)')).toBe('"Foo(1,2,3)"');
+    expect(convertValueToLua('vector3(1,2,3)')).toBe('"vector3(1,2,3)"');
+  });
+
+  it('键值对格式中生效', () => {
+    const df = { columns: ['id', 'pos', 'color'], rows: [[1, 'Vector3(2,2,2)', 'Color3(102,101,100)']] };
+    const lua = dataframeToLuaTable(df, {
+      tableName: 'data', useFirstRowAsKeys: true, indexBased: false, nestedMode: false,
+    });
+    expect(lua).toContain('pos = Vector3.new(2,2,2),');
+    expect(lua).toContain('color = Color3.fromRGB(102,101,100),');
   });
 });
