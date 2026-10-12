@@ -1,26 +1,44 @@
 // 写回飞书：起始单元格解析与写入计划（纯函数，前后端共用）
 
+import type { GridCell } from './config-to-table';
+
 /** 飞书单元格最多 50000 字符 */
 export const FEISHU_CELL_MAX_CHARS = 50000;
-/** 飞书单次写入最多 5000 行 */
+/** 飞书单次写入最多 5000 行、100 列 */
 export const FEISHU_WRITE_MAX_ROWS = 5000;
-
-/** lines = 每行文本写入一个单元格（同一列向下）；cell = 整段写入起始单元格 */
-export type WriteMode = 'lines' | 'cell';
+export const FEISHU_WRITE_MAX_COLS = 100;
 
 export interface CellRef {
   /** 起始单元格自带的工作表前缀（"sheetId!A1" 中的 sheetId），没有则为空 */
   sheet: string;
-  /** 列字母，大写 */
-  col: string;
+  /** 列号，从 1 开始 */
+  col: number;
   /** 行号，从 1 开始 */
   row: number;
 }
 
 export interface WriteChunk {
-  /** 不含工作表前缀的范围，如 "B3:B5002" */
+  /** 不含工作表前缀的范围，如 "B3:D5002" */
   range: string;
-  values: string[][];
+  values: GridCell[][];
+}
+
+/** 列字母 → 列号（A = 1） */
+export function colToNumber(letters: string): number {
+  let n = 0;
+  for (const ch of letters.toUpperCase()) n = n * 26 + (ch.charCodeAt(0) - 64);
+  return n;
+}
+
+/** 列号 → 列字母（1 = A） */
+export function numberToCol(n: number): string {
+  let s = '';
+  while (n > 0) {
+    const r = (n - 1) % 26;
+    s = String.fromCharCode(65 + r) + s;
+    n = Math.floor((n - 1) / 26);
+  }
+  return s;
 }
 
 /** 解析 "A1" / "b12" / "sheetId!C3"；格式不对返回 null */
@@ -32,41 +50,46 @@ export function parseCellRef(text: string): CellRef | null {
   const m = cell.match(/^([A-Za-z]{1,3})([1-9][0-9]*)$/);
   if (!m) return null;
   if (bang >= 0 && !sheet) return null;
-  return { sheet, col: m[1].toUpperCase(), row: Number(m[2]) };
+  return { sheet, col: colToNumber(m[1]), row: Number(m[2]) };
 }
 
-/** 文本 → 写入计划；按 5000 行分块，单元格超长时抛错 */
-export function buildWritePlan(text: string, mode: WriteMode, start: CellRef): WriteChunk[] {
-  // 去掉末尾换行，避免多写一个空行
-  const body = text.replace(/\r\n/g, '\n').replace(/\n+$/, '');
-  const cells = mode === 'cell' ? [body] : body.split('\n');
+export function cellName(col: number, row: number): string {
+  return `${numberToCol(col)}${row}`;
+}
 
-  const tooLong = cells.findIndex((c) => c.length > FEISHU_CELL_MAX_CHARS);
-  if (tooLong >= 0) {
-    throw new Error(
-      mode === 'cell'
-        ? `内容 ${cells[0].length} 字符，超过飞书单元格上限 ${FEISHU_CELL_MAX_CHARS}，请改用「逐行写入」`
-        : `第 ${tooLong + 1} 行超过飞书单元格上限 ${FEISHU_CELL_MAX_CHARS} 字符`
-    );
-  }
+/** 二维数组 → 写入计划：补齐为矩形，按 5000 行 × 100 列分块；单元格超长时抛错 */
+export function buildGridPlan(grid: GridCell[][], start: CellRef): WriteChunk[] {
+  const width = Math.max(0, ...grid.map((r) => r.length));
+  if (grid.length === 0 || width === 0) return [];
+  const rect = grid.map((r) => Array.from({ length: width }, (_, i) => r[i] ?? ''));
+
+  rect.forEach((r, ri) =>
+    r.forEach((v, ci) => {
+      if (typeof v === 'string' && v.length > FEISHU_CELL_MAX_CHARS) {
+        throw new Error(
+          `${cellName(start.col + ci, start.row + ri)} 内容 ${v.length} 字符，超过飞书单元格上限 ${FEISHU_CELL_MAX_CHARS}`
+        );
+      }
+    })
+  );
 
   const chunks: WriteChunk[] = [];
-  for (let i = 0; i < cells.length; i += FEISHU_WRITE_MAX_ROWS) {
-    const part = cells.slice(i, i + FEISHU_WRITE_MAX_ROWS);
-    const first = start.row + i;
-    const last = first + part.length - 1;
-    chunks.push({
-      range: `${start.col}${first}:${start.col}${last}`,
-      values: part.map((c) => [c]),
-    });
+  for (let r = 0; r < rect.length; r += FEISHU_WRITE_MAX_ROWS) {
+    const rows = rect.slice(r, r + FEISHU_WRITE_MAX_ROWS);
+    for (let c = 0; c < width; c += FEISHU_WRITE_MAX_COLS) {
+      const values = rows.map((row) => row.slice(c, c + FEISHU_WRITE_MAX_COLS));
+      const first = cellName(start.col + c, start.row + r);
+      const last = cellName(start.col + c + values[0].length - 1, start.row + r + values.length - 1);
+      chunks.push({ range: `${first}:${last}`, values });
+    }
   }
   return chunks;
 }
 
-/** 写入计划覆盖的整体范围（用于确认提示 / 结果展示） */
-export function planSpan(chunks: WriteChunk[]): string {
-  if (chunks.length === 0) return '';
-  const first = chunks[0].range.split(':')[0];
-  const last = chunks[chunks.length - 1].range.split(':')[1];
+/** 写入区域的整体范围（用于确认提示 / 结果展示） */
+export function gridSpan(rows: number, cols: number, start: CellRef): string {
+  if (rows === 0 || cols === 0) return '';
+  const first = cellName(start.col, start.row);
+  const last = cellName(start.col + cols - 1, start.row + rows - 1);
   return first === last ? first : `${first}:${last}`;
 }

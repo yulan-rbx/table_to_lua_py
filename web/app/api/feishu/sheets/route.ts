@@ -19,7 +19,11 @@ export async function POST(req: Request) {
       getSheets(token, spreadsheetToken),
       getSpreadsheetTitle(token, spreadsheetToken),
     ]);
-    return NextResponse.json({ spreadsheetToken, title, sheets });
+    return NextResponse.json({
+      spreadsheetToken,
+      title,
+      sheets: sheets.map(({ sheetId, title }) => ({ sheetId, title })),
+    });
   } catch (e) {
     return NextResponse.json({ error: errorMessage(e) }, { status: 502 });
   }

@@ -64,14 +64,17 @@ export async function fetchFeishuData(
 
 export interface FeishuWriteResult {
   sheetId: string;
+  sheetTitle: string;
   range: string;
   rows: number;
+  /** 清空的旧行数 */
+  cleared: number;
 }
 
-export async function writeFeishuText(
+export async function writeFeishuGrid(
   cred: FeishuCredentials,
   url: string,
-  params: { sheetId?: string; startCell: string; text: string; mode: 'lines' | 'cell' }
+  params: { sheetId?: string; startCell: string; values: (string | number)[][]; clearBelow: boolean }
 ): Promise<FeishuWriteResult> {
   return post<FeishuWriteResult>('/api/feishu/write', { ...cred, url, ...params });
 }

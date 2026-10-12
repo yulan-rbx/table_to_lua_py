@@ -29,10 +29,6 @@ export interface AppOptions {
   feishu_last_token: string;
   /** 读取飞书 / Excel 工作表时自动用工作表名作为 Lua 表名 */
   sheet_name_as_table: boolean;
-  /** 写回飞书：写入哪种导出格式 */
-  feishu_write_format: 'lua' | 'json' | 'ts';
-  /** 写回飞书：lines = 每行一格，cell = 整段写入一个单元格 */
-  feishu_write_mode: 'lines' | 'cell';
   /** 写回飞书：source = 当前读取的表格，custom = 指定 URL */
   feishu_write_target: 'source' | 'custom';
   feishu_write_url: string;
@@ -40,6 +36,8 @@ export interface AppOptions {
   feishu_write_sheet_id: string;
   /** 写回飞书：起始单元格，如 A1 */
   feishu_write_start: string;
+  /** 写回飞书：同时清空写入列下方的旧内容 */
+  feishu_write_clear_below: boolean;
 }
 
 export const DEFAULT_OPTIONS: AppOptions = {
@@ -53,12 +51,11 @@ export const DEFAULT_OPTIONS: AppOptions = {
   active_config: 'default',
   feishu_last_token: '',
   sheet_name_as_table: false,
-  feishu_write_format: 'lua',
-  feishu_write_mode: 'lines',
   feishu_write_target: 'source',
   feishu_write_url: '',
   feishu_write_sheet_id: '',
   feishu_write_start: 'A1',
+  feishu_write_clear_below: false,
 };
 
 /**

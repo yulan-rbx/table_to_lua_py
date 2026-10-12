@@ -30,7 +30,7 @@ import OptionsPanel from './OptionsPanel';
 import FeishuPanel from './FeishuPanel';
 import ConfigManager from './ConfigManager';
 import PreviewPanel from './PreviewPanel';
-import FeishuWritePanel from './FeishuWritePanel';
+import ConfigWriter from './ConfigWriter';
 import DataPreview from './DataPreview';
 
 export default function App() {
@@ -42,6 +42,8 @@ export default function App() {
   const [sourceName, setSourceName] = useState('');
   const [error, setError] = useState('');
   const [managerOpen, setManagerOpen] = useState(false);
+  // 顶部工作区：表格 → 配置 / 配置 → 飞书（两个都常驻挂载，切换不丢状态）
+  const [workspace, setWorkspace] = useState<'convert' | 'write'>('convert');
   // 飞书面板状态放在这里：切换数据源 tab 时 FeishuPanel 会卸载，状态不能丢
   const [feishuHistory, setFeishuHistory] = useState<FeishuHistoryEntry[]>([]);
   const [feishuSession, setFeishuSession] = useState<FeishuSession>(EMPTY_FEISHU_SESSION);
@@ -166,7 +168,37 @@ export default function App() {
         </div>
       )}
 
-      <main className="grid flex-1 grid-cols-1 gap-4 lg:grid-cols-2">
+      <nav className="flex gap-1 self-start rounded-md bg-zinc-900 p-1 text-sm">
+        {(
+          [
+            ['convert', '表格 → 配置'],
+            ['write', '配置 → 飞书表格'],
+          ] as const
+        ).map(([key, label]) => (
+          <button
+            key={key}
+            onClick={() => setWorkspace(key)}
+            className={`rounded px-4 py-1.5 ${
+              workspace === key ? 'bg-zinc-700 text-white' : 'text-zinc-400 hover:text-zinc-200'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </nav>
+
+      <div className={workspace === 'write' ? 'flex flex-1 flex-col' : 'hidden'}>
+        <ConfigWriter
+          configs={configs}
+          options={options}
+          onOptionsPatch={patchOptions}
+          session={feishuSession}
+          history={feishuHistory}
+          outputs={{ lua, json }}
+        />
+      </div>
+
+      <main className={`grid flex-1 grid-cols-1 gap-4 lg:grid-cols-2 ${workspace === 'convert' ? '' : 'hidden'}`}>
         <div className="space-y-4">
           <SourcePanel
             tab={tab}
@@ -201,24 +233,14 @@ export default function App() {
         </div>
 
         {/* 大屏下固定在视口内，预览内容超长时面板内部滚动，不拉长页面 */}
-        <div className="flex flex-col gap-3 lg:sticky lg:top-6 lg:h-[calc(100vh-6rem)] lg:self-start">
-          <div className="min-h-0 flex-1">
-            <PreviewPanel
-              lua={lua}
-              ts={ts}
-              json={json}
-              tableName={options.table_name}
-              rowCount={df ? df.rows.length : null}
-              colCount={df ? df.columns.length : null}
-            />
-          </div>
-          <FeishuWritePanel
-            configs={configs}
-            options={options}
-            onOptionsPatch={patchOptions}
-            session={feishuSession}
-            history={feishuHistory}
-            outputs={{ lua, json, ts }}
+        <div className="lg:sticky lg:top-6 lg:h-[calc(100vh-6rem)] lg:self-start">
+          <PreviewPanel
+            lua={lua}
+            ts={ts}
+            json={json}
+            tableName={options.table_name}
+            rowCount={df ? df.rows.length : null}
+            colCount={df ? df.columns.length : null}
           />
         </div>
       </main>

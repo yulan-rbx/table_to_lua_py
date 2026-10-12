@@ -65,6 +65,9 @@ async function feishuRequest(
 export interface SheetInfo {
   sheetId: string;
   title: string;
+  /** 工作表当前行数 / 列数（写入前用于扩容和清空） */
+  rowCount?: number;
+  colCount?: number;
 }
 
 export async function getSheets(token: string, spreadsheetToken: string): Promise<SheetInfo[]> {
@@ -74,10 +77,15 @@ export async function getSheets(token: string, spreadsheetToken: string): Promis
   );
   const sheets =
     ((data.data as Record<string, unknown>)?.sheets as Record<string, unknown>[]) ?? [];
-  return sheets.map((s) => ({
-    sheetId: String(s.sheet_id ?? ''),
-    title: String(s.title ?? ''),
-  }));
+  return sheets.map((s) => {
+    const grid = s.grid_properties as Record<string, unknown> | undefined;
+    return {
+      sheetId: String(s.sheet_id ?? ''),
+      title: String(s.title ?? ''),
+      rowCount: Number(grid?.row_count) || 0,
+      colCount: Number(grid?.column_count) || 0,
+    };
+  });
 }
 
 /** 表格文件名；获取失败返回空串，不阻断主流程 */
@@ -122,6 +130,22 @@ export async function writeRange(
     method: 'PUT',
     body: { valueRange: { range: rangeSpec, values } },
   });
+}
+
+/** 在工作表末尾追加行 / 列（飞书单次最多 5000） */
+export async function addDimension(
+  token: string,
+  spreadsheetToken: string,
+  sheetId: string,
+  majorDimension: 'ROWS' | 'COLUMNS',
+  length: number
+): Promise<void> {
+  for (let left = length; left > 0; left -= 5000) {
+    await feishuRequest(token, `/open-apis/sheets/v2/spreadsheets/${spreadsheetToken}/dimension_range`, {
+      method: 'POST',
+      body: { dimension: { sheetId, majorDimension, length: Math.min(5000, left) } },
+    });
+  }
 }
 
 /** URL 或裸 token → spreadsheet_token */
