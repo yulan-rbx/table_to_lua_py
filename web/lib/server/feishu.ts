@@ -42,8 +42,14 @@ export async function getTenantAccessToken(appId: string, appSecret: string): Pr
   return token;
 }
 
-async function feishuRequest(token: string, endpoint: string): Promise<Record<string, unknown>> {
+async function feishuRequest(
+  token: string,
+  endpoint: string,
+  init: { method?: string; body?: unknown } = {}
+): Promise<Record<string, unknown>> {
   const resp = await fetch(`${BASE_URL}${endpoint}`, {
+    method: init.method ?? 'GET',
+    body: init.body === undefined ? undefined : JSON.stringify(init.body),
     headers: {
       Authorization: `Bearer ${token}`,
       'Content-Type': 'application/json; charset=utf-8',
@@ -103,6 +109,19 @@ export async function readRange(
   const d = data.data as Record<string, unknown> | undefined;
   const valueRange = d?.valueRange as Record<string, unknown> | undefined;
   return (valueRange?.values as unknown[][]) ?? [];
+}
+
+/** 向单个范围写入二维数组（覆盖原值）；需要应用对表格有编辑权限 */
+export async function writeRange(
+  token: string,
+  spreadsheetToken: string,
+  rangeSpec: string,
+  values: unknown[][]
+): Promise<void> {
+  await feishuRequest(token, `/open-apis/sheets/v2/spreadsheets/${spreadsheetToken}/values`, {
+    method: 'PUT',
+    body: { valueRange: { range: rangeSpec, values } },
+  });
 }
 
 /** URL 或裸 token → spreadsheet_token */

@@ -61,3 +61,17 @@ export async function fetchFeishuData(
   });
   return valuesToDataFrame(data.values ?? []);
 }
+
+export interface FeishuWriteResult {
+  sheetId: string;
+  range: string;
+  rows: number;
+}
+
+export async function writeFeishuText(
+  cred: FeishuCredentials,
+  url: string,
+  params: { sheetId?: string; startCell: string; text: string; mode: 'lines' | 'cell' }
+): Promise<FeishuWriteResult> {
+  return post<FeishuWriteResult>('/api/feishu/write', { ...cred, url, ...params });
+}

@@ -16,18 +16,23 @@ Python 版（仓库根目录 `main.py` / `gui.py`）的网页重构，可部署�
 - **格式化选项**：缩进宽度（2 / 4 空格）、头部注释开关（默认值与 Python 版输出一致）
 - **实时预览**：选项变更即时重算，Lua / TypeScript / JSON 三种预览切换，一键复制 / 下载 .lua / .ts / .json
   - JSON 与 Lua 同源：键值对 / 嵌套模式输出对象数组，数组 / 数字索引输出二维数组（空值为 `null`）；键名同样做空格、连字符 → 下划线清洗；JSON 不支持注释，「头部注释」选项对它无效
+- **写回飞书**：预览区下方「写回飞书表格」，把 Lua / JSON / TypeScript 导出结果写入飞书。目标可选「当前读取的表格」或「指定表格」（填 URL 或从最近使用中选），可选工作表和起始单元格（`A1`，或 `sheetId!B3`）
+  - 逐行写入：每行文本占一个单元格，从起始单元格向下写；超过 5000 行自动分块
+  - 整段写入：全部内容写进起始单元格（飞书单格上限 50000 字符，超出时提示改用逐行）
+  - 写入前弹窗确认覆盖范围；只覆盖写入范围，新内容比上次短时下方旧行不会自动清除。应用需对目标表格有编辑权限
 - **配置管理**：多套飞书配置（App ID / Secret）+ 转换选项 + 飞书历史记录，保存在浏览器 localStorage，支持导出 / 导入 JSON
   - 「仅导出飞书配置」产出的 JSON 与 Python 版 `feishu_configs.json` 格式一致，可直接给 CLI 用（`python main.py list-configs --config-file xxx.json`）
   - 导入同时兼容完整导出格式和裸 `feishu_configs.json`
 
 ## 飞书代理
 
-浏览器无法直接请求飞书 API（跨域），由三个 Next.js API 路由代理：
+浏览器无法直接请求飞书 API（跨域），由四个 Next.js API 路由代理：
 
 ```
 POST /api/feishu/validate   测试连接
 POST /api/feishu/sheets     获取工作表列表（顺带返回表格文件名）
 POST /api/feishu/data       读取表格数据
+POST /api/feishu/write      写入文本（逐行 / 整段）到指定起始单元格
 ```
 
 凭据随每次请求由前端传入，服务端**不存储、不打日志**；token 仅做热实例内存缓存（缓存键绑定 App ID + Secret 哈希，换 Secret 不会复用旧 token）。

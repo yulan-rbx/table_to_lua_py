@@ -30,6 +30,7 @@ import OptionsPanel from './OptionsPanel';
 import FeishuPanel from './FeishuPanel';
 import ConfigManager from './ConfigManager';
 import PreviewPanel from './PreviewPanel';
+import FeishuWritePanel from './FeishuWritePanel';
 import DataPreview from './DataPreview';
 
 export default function App() {
@@ -200,14 +201,24 @@ export default function App() {
         </div>
 
         {/* 大屏下固定在视口内，预览内容超长时面板内部滚动，不拉长页面 */}
-        <div className="lg:sticky lg:top-6 lg:h-[calc(100vh-6rem)] lg:self-start">
-          <PreviewPanel
-            lua={lua}
-            ts={ts}
-            json={json}
-            tableName={options.table_name}
-            rowCount={df ? df.rows.length : null}
-            colCount={df ? df.columns.length : null}
+        <div className="flex flex-col gap-3 lg:sticky lg:top-6 lg:h-[calc(100vh-6rem)] lg:self-start">
+          <div className="min-h-0 flex-1">
+            <PreviewPanel
+              lua={lua}
+              ts={ts}
+              json={json}
+              tableName={options.table_name}
+              rowCount={df ? df.rows.length : null}
+              colCount={df ? df.columns.length : null}
+            />
+          </div>
+          <FeishuWritePanel
+            configs={configs}
+            options={options}
+            onOptionsPatch={patchOptions}
+            session={feishuSession}
+            history={feishuHistory}
+            outputs={{ lua, json, ts }}
           />
         </div>
       </main>
