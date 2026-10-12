@@ -1,6 +1,7 @@
 'use client';
 
 import type { AppOptions, OutputFormat } from '@/lib/config';
+import { HelpLink } from './HelpDrawer';
 
 interface Props {
   options: AppOptions;
@@ -16,7 +17,9 @@ const FORMATS: { value: OutputFormat; label: string; hint: string }[] = [
 export default function OptionsPanel({ options, onChange }: Props) {
   return (
     <section className="space-y-3 rounded-lg border border-zinc-700 bg-zinc-800/50 p-4">
-      <h2 className="text-sm font-semibold text-zinc-300">转换选项</h2>
+      <h2 className="flex items-center gap-1.5 text-sm font-semibold text-zinc-300">
+        转换选项 <HelpLink anchor="4-转换选项" />
+      </h2>
 
       <label className="block text-xs text-zinc-400">
         Lua 表名
@@ -40,7 +43,9 @@ export default function OptionsPanel({ options, onChange }: Props) {
       </label>
 
       <div className="text-xs text-zinc-400">
-        输出格式
+        <span className="flex items-center gap-1.5">
+          输出格式 <HelpLink anchor="5-输出格式详解" />
+        </span>
         <div className="mt-1 flex gap-2">
           {FORMATS.map((f) => (
             <button
@@ -67,11 +72,15 @@ export default function OptionsPanel({ options, onChange }: Props) {
           className="accent-emerald-600"
         />
         嵌套结构模式（多级表头自动解析）
+        <HelpLink anchor="8-嵌套结构模式" />
       </label>
 
       {options.nested_mode && (
-        <label className="block text-xs text-zinc-400">
-          嵌套规则（可选，分号或换行分隔）
+        <div className="text-xs text-zinc-400">
+          <span className="flex items-center gap-1.5">
+            嵌套规则（可选，分号或换行分隔）
+            <HelpLink anchor="9-嵌套规则" />
+          </span>
           <textarea
             value={options.nested_rules}
             onChange={(e) => onChange({ ...options, nested_rules: e.target.value })}
@@ -82,7 +91,7 @@ export default function OptionsPanel({ options, onChange }: Props) {
           <span className="mt-0.5 block text-[11px] leading-4 text-zinc-500">
             列名 = 强制嵌套；列名:子头1,子头2 = 手动指定子表头（首行当数据）；!列名 = 强制平铺；~列名 = 单对象模式（合并为单个对象，后覆盖前）；[]列名 = 强制数组列（首行像子表头时使用）
           </span>
-        </label>
+        </div>
       )}
 
       <div className="flex items-center gap-4">

@@ -22,6 +22,7 @@ import {
   type FeishuHistoryEntry,
   type FeishuSession,
 } from '@/lib/feishu-history';
+import { HelpLink } from './HelpDrawer';
 
 interface Props {
   configs: FeishuConfigs;
@@ -310,6 +311,9 @@ export default function FeishuPanel({
           {busy === 'data' ? '读取中…' : '读取数据'}
         </button>
         {statusMsg && <span className="text-xs text-emerald-400">{statusMsg}</span>}
+        <span className="ml-auto flex items-center gap-1.5 text-xs text-zinc-500">
+          飞书应用怎么配置 <HelpLink anchor="12-飞书在线表格" />
+        </span>
       </div>
       <p className="text-xs text-zinc-500">
         凭据仅保存在你的浏览器（localStorage），请求时经本站代理转发给飞书，服务器不存储。

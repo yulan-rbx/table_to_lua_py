@@ -4,6 +4,7 @@ import { useRef, useState } from 'react';
 import type { DataFrame } from '@/lib/dataframe';
 import { parseCsvFile, parseCsvText } from '@/lib/csv';
 import { readExcelFile, sheetToDataFrame, type ExcelWorkbook } from '@/lib/excel';
+import { HelpLink } from './HelpDrawer';
 
 export type SourceTab = 'file' | 'paste' | 'feishu';
 
@@ -64,7 +65,9 @@ export default function SourcePanel({ tab, onTabChange, onData, onError, feishuP
   return (
     <section className="space-y-3 rounded-lg border border-zinc-700 bg-zinc-800/50 p-4">
       <div className="flex items-center justify-between">
-        <h2 className="text-sm font-semibold text-zinc-300">数据源</h2>
+        <h2 className="flex items-center gap-1.5 text-sm font-semibold text-zinc-300">
+          数据源 <HelpLink anchor="3-数据源" />
+        </h2>
         <div className="flex gap-1 rounded-md bg-zinc-900 p-1">
           {tabs.map((t) => (
             <button

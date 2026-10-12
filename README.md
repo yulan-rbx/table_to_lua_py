@@ -4,6 +4,8 @@
 
 > 历史上本仓库是 Python 桌面客户端（CLI + Tkinter GUI），现已归档停止维护——代码保留在 git 历史中（commit `673dc77` 及之前）。Web 版的 Lua 输出与 Python 版逐字符一致，由 `web/tests/baselines/` 冻结快照回归保证。
 
+> 📖 详细的使用方法与转换机制见 [docs/使用指南.md](docs/使用指南.md)。
+
 ## 功能特性
 
 - 📊 **多数据源**: CSV / Excel (.xlsx, .xls) 文件、粘贴文本、飞书在线表格

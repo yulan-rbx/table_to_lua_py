@@ -9,6 +9,7 @@ import {
   type FeishuConfigs,
 } from '@/lib/config';
 import { mergeHistory, type FeishuHistoryEntry } from '@/lib/feishu-history';
+import { HelpLink } from './HelpDrawer';
 
 interface Props {
   open: boolean;
@@ -113,7 +114,9 @@ export default function ConfigManager({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-base font-semibold text-zinc-100">配置管理</h2>
+          <h2 className="flex items-center gap-1.5 text-base font-semibold text-zinc-100">
+            配置管理 <HelpLink anchor="14-配置管理与数据存储" />
+          </h2>
           <button onClick={onClose} className="text-zinc-400 hover:text-zinc-100">
             ✕
           </button>
