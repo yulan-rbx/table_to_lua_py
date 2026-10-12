@@ -2,7 +2,7 @@
 // 仅为 web 端新增能力，无需与 Python 基准对齐
 
 import type { Cell, DataFrame } from './dataframe';
-import { isValidValue, type ConvertOptions, type NestedRecord } from './converter';
+import { isValidValue, ValueList, type ConvertOptions, type NestedRecord } from './converter';
 import { buildRecords, cleanKey, useRecordForm } from './records';
 
 const RE_NUMBER = /^[+-]?(?:\d+\.?\d*|\.?\d+)(?:[eE][+-]?\d+)?$/;
@@ -52,6 +52,8 @@ interface FieldInfo {
   isArray: boolean;
   /** 单对象嵌套字段（非数组，但含子字段） */
   isObject: boolean;
+  /** 数组列（一维值数组），元素类型记在 types */
+  isValueList: boolean;
   subFields: Map<string, { types: Set<TsPrimitive>; presentCount: number }>;
   subItemCount: number;
 }
@@ -78,12 +80,17 @@ function collectFields(records: NestedRecord[]): Map<string, FieldInfo> {
           presentCount: 0,
           isArray: false,
           isObject: false,
+          isValueList: false,
           subFields: new Map(),
           subItemCount: 0,
         };
         fields.set(key, info);
       }
-      if (Array.isArray(value)) {
+      if (value instanceof ValueList) {
+        info.isValueList = true;
+        info.presentCount += 1;
+        for (const v of value.values) info.types.add(convertValue(v).type);
+      } else if (Array.isArray(value)) {
         info.isArray = true;
         info.presentCount += 1;
         for (const item of value) {
@@ -170,7 +177,10 @@ export function dataframeToTsConfig(df: DataFrame, options: ConvertOptions): str
   lines.push(`export interface ${itemType} {`);
   for (const [key, info] of fields) {
     const optional = info.presentCount < records.length ? '?' : '';
-    if (info.isArray) {
+    if (info.isValueList) {
+      const elem = info.types.size === 0 ? 'unknown' : unionOf(info.types);
+      lines.push(`${pad(1)}${tsKey(key)}${optional}: ${info.types.size > 1 ? `(${elem})` : elem}[];`);
+    } else if (info.isArray) {
       if (info.subFields.size === 0) {
         lines.push(`${pad(1)}${tsKey(key)}${optional}: unknown[];`);
       } else {
@@ -201,7 +211,10 @@ export function dataframeToTsConfig(df: DataFrame, options: ConvertOptions): str
 for (const record of records) {
     lines.push(`${pad(1)}{`);
     for (const [key, value] of record) {
-      if (Array.isArray(value)) {
+      if (value instanceof ValueList) {
+        const items = value.values.map((v) => convertValue(v).literal);
+        lines.push(`${pad(2)}${tsKey(key)}: [${items.join(', ')}],`);
+      } else if (Array.isArray(value)) {
         if (value.length === 0) {
           lines.push(`${pad(2)}${tsKey(key)}: [],`);
         } else {

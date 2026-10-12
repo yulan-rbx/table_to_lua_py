@@ -21,6 +21,8 @@ export interface NestedRule {
   subHeaders: string[] | null;
   /** 单对象模式：该嵌套字段输出为单个对象（合并多行，后覆盖前）而非对象数组 */
   single: boolean;
+  /** 数组列模式：该列与其后的空表头列合并为值数组（即使首行像子表头） */
+  array?: boolean;
 }
 
 export type NestedRules = Map<string, NestedRule>;
@@ -33,6 +35,7 @@ export type NestedRules = Map<string, NestedRule>;
  *   !列名             强制平铺，禁止自动嵌套识别
  *   ~列名             强制嵌套但输出为单个对象（而非对象数组），子表头取首行
  *   ~列名:子头1,子头2  同上，手动指定子表头
+ *   []列名            强制按数组列解析：该列与其后的空表头列合并为值数组
  * 多条规则用分号或换行分隔；中文标点（：，；！）等同于英文。
  */
 export function parseNestedRules(text: string): NestedRules {
@@ -42,13 +45,19 @@ export function parseNestedRules(text: string): NestedRules {
     .replaceAll('：', ':')
     .replaceAll('，', ',')
     .replaceAll('；', ';')
-    .replaceAll('～', '~');
+    .replaceAll('～', '~')
+    .replaceAll('【】', '[]');
   for (const rawPart of normalized.split(/[;\n]/)) {
     const part = rawPart.trim();
     if (!part) continue;
     if (part.startsWith('!') || part.startsWith('！')) {
       const name = part.slice(1).trim();
       if (name) rules.set(name, { flat: true, subHeaders: null, single: false });
+      continue;
+    }
+    if (part.startsWith('[]')) {
+      const name = part.slice(2).trim();
+      if (name) rules.set(name, { flat: false, subHeaders: null, single: false, array: true });
       continue;
     }
     let single = false;
@@ -206,7 +215,52 @@ function keyValueLine(indent: string, key: string, luaValue: string): string {
     : `${indent}["${ck}"] = ${luaValue},`;
 }
 
-export type NestedRecord = Map<string, Cell | Map<string, Cell>[] | Map<string, Cell>>;
+/** 数组列的值：主字段与其后空表头列合并而成的一维值数组（区别于嵌套字段的对象数组） */
+export class ValueList {
+  constructor(public readonly values: Cell[]) {}
+}
+
+/** 数组列输出为 Lua 数组字面量：{40, 100, 200} */
+export function valueListToLua(list: ValueList): string {
+  return `{${list.values.map(convertValueToLua).join(', ')}}`;
+}
+
+export type NestedRecord = Map<string, Cell | Map<string, Cell>[] | Map<string, Cell> | ValueList>;
+
+export interface MainField {
+  name: string;
+  col: number;
+  /** 数组列：其后被合并的空表头列（不含 col 本身）；为空/缺省表示普通字段 */
+  arrayCols?: number[];
+}
+
+/** 取主字段的值：普通字段返回单元格；数组列返回 ValueList（空值跳过） */
+export function mainFieldValue(row: Cell[], field: MainField): Cell | ValueList {
+  if (!field.arrayCols) return row[field.col] ?? null;
+  const values = [field.col, ...field.arrayCols]
+    .map((c) => row[c])
+    .filter((v): v is string | number | boolean => isValidValue(v) && String(v).trim() !== '');
+  return new ValueList(values);
+}
+
+/**
+ * 平铺键值对格式下的列分组：有名列后紧跟的空表头列并入该列，组成数组列。
+ * 表头开头的空列（前面没有有名列）保持原样。
+ */
+export function groupFlatColumns(columns: string[]): MainField[] {
+  const fields: MainField[] = [];
+  let current: MainField | null = null;
+  columns.forEach((colRaw, i) => {
+    if (isEmptyColumnName(colRaw) && current) {
+      (current.arrayCols ??= []).push(i);
+      return;
+    }
+    current = { name: String(colRaw), col: i };
+    fields.push(current);
+    if (isEmptyColumnName(colRaw)) current = null;
+  });
+  return fields;
+}
 
 export interface NestedFieldInfo {
   name: string;
@@ -217,7 +271,7 @@ export interface NestedFieldInfo {
 }
 
 export interface ColumnStructure {
-  mainFields: { name: string; col: number }[];
+  mainFields: MainField[];
   nestedFields: NestedFieldInfo[];
 }
 
@@ -227,11 +281,13 @@ export function analyzeColumnStructure(df: DataFrame, nestedRules?: NestedRules)
   const firstRow: Cell[] | null = df.rows.length > 0 ? df.rows[0] : null;
   const rules = nestedRules ?? new Map<string, NestedRule>();
 
-  const mainFields: { name: string; col: number }[] = [];
+  const mainFields: MainField[] = [];
   const nestedFields: NestedFieldInfo[] = [];
 
   let i = 0;
   let currentNested: NestedFieldInfo | null = null;
+  // 当前数组列：有名主字段后紧跟的空表头列并入其中
+  let currentArray: MainField | null = null;
 
   while (i < columns.length) {
     const colRaw = columns[i];
@@ -239,6 +295,11 @@ export function analyzeColumnStructure(df: DataFrame, nestedRules?: NestedRules)
     const firstVal = firstRow && i < firstRow.length ? firstRow[i] : null;
 
     if (isEmptyColumnName(colRaw)) {
+      if (currentArray) {
+        (currentArray.arrayCols ??= []).push(i);
+        i += 1;
+        continue;
+      }
       if (currentNested && currentNested.explicit) {
         // 手动指定子表头的组：按子表头数量吸收空列，首行是数据不是表头
         if (currentNested.cols.length < currentNested.subHeaders.length) {
@@ -259,9 +320,19 @@ export function analyzeColumnStructure(df: DataFrame, nestedRules?: NestedRules)
       continue;
     }
 
+    currentArray = null;
+    const nextColIsEmpty = i + 1 < columns.length && isEmptyColumnName(columns[i + 1]);
+
     // 自定义规则优先于自动识别
     const rule = rules.get(col);
     if (rule) {
+      if (rule.array) {
+        currentNested = null;
+        currentArray = { name: col, col: i };
+        mainFields.push(currentArray);
+        i += 1;
+        continue;
+      }
       if (rule.flat) {
         currentNested = null;
         mainFields.push({ name: col, col: i });
@@ -285,8 +356,6 @@ export function analyzeColumnStructure(df: DataFrame, nestedRules?: NestedRules)
       // 首行没有可用的子表头，退回按主字段处理
     }
 
-    const nextColIsEmpty = i + 1 < columns.length && isEmptyColumnName(columns[i + 1]);
-
     if (nextColIsEmpty && isValidValue(firstVal) && typeof firstVal === 'string' && firstVal.trim()) {
       const firstValStr = firstVal.trim();
       if (isSubHeaderToken(firstValStr)) {
@@ -298,7 +367,13 @@ export function analyzeColumnStructure(df: DataFrame, nestedRules?: NestedRules)
     }
 
     currentNested = null;
-    mainFields.push({ name: col, col: i });
+    if (nextColIsEmpty) {
+      // 后跟空表头列但首行不是子表头（如数字）：按数组列合并
+      currentArray = { name: col, col: i };
+      mainFields.push(currentArray);
+    } else {
+      mainFields.push({ name: col, col: i });
+    }
     i += 1;
   }
 
@@ -335,12 +410,12 @@ export function parseNestedDataframe(df: DataFrame, nestedRules?: NestedRules): 
 
   for (const row of df.rows) {
     let isNewRecord = false;
-    const mainValues = new Map<string, Cell>();
-    for (const { name: fieldName, col: colIdx } of mainFields) {
-      const val = row[colIdx];
-      if (isValidValue(val) && String(val).trim()) {
+    const mainValues = new Map<string, Cell | ValueList>();
+    for (const field of mainFields) {
+      const val = mainFieldValue(row, field);
+      if (val instanceof ValueList ? val.values.length > 0 : isValidValue(val) && String(val).trim()) {
         isNewRecord = true;
-        mainValues.set(fieldName, val);
+        mainValues.set(field.name, val);
       }
     }
 
@@ -384,7 +459,9 @@ export function nestedDataToLuaTable(
     lines.push(`${pad(1)}{`);
     for (const [key, value] of item) {
       const ck = cleanKey(String(key));
-      if (Array.isArray(value)) {
+      if (value instanceof ValueList) {
+        lines.push(keyValueLine(pad(2), String(key), valueListToLua(value)));
+      } else if (Array.isArray(value)) {
         if (singleFields.has(String(key))) {
           // 单对象模式：合并所有子项（后覆盖前），输出为单个对象而非数组
           const merged = new Map<string, Cell>();
@@ -462,9 +539,11 @@ export function dataframeToLuaTable(df: DataFrame, options: ConvertOptions): str
   } else if (useFirstRowAsKeys) {
     for (const row of df.rows) {
       lines.push(`${pad(1)}{`);
-      df.columns.forEach((col, i) => {
-        lines.push(keyValueLine(pad(2), String(col), convertValueToLua(row[i] ?? null)));
-      });
+      for (const field of groupFlatColumns(df.columns)) {
+        const val = mainFieldValue(row, field);
+        const lua = val instanceof ValueList ? valueListToLua(val) : convertValueToLua(val);
+        lines.push(keyValueLine(pad(2), field.name, lua));
+      }
       lines.push(`${pad(1)}},`);
     }
   } else {

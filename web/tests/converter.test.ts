@@ -12,6 +12,8 @@ import {
   isSubHeaderToken,
   parseNestedRules,
 } from '../lib/converter';
+import { dataframeToJsonValue } from '../lib/json';
+import { dataframeToTsConfig } from '../lib/typescript';
 
 const ROOT = join(__dirname, 'fixtures');
 const BASELINES = join(__dirname, 'baselines');
@@ -250,5 +252,60 @@ describe('Roblox 数据类型字面量（仅 Lua 导出）', () => {
     });
     expect(lua).toContain('pos = Vector3.new(2,2,2),');
     expect(lua).toContain('color = Color3.fromRGB(102,101,100),');
+  });
+});
+
+describe('数组列（有名列 + 空表头列合并为值数组）', () => {
+  const df = {
+    columns: ['id', 'cost', '', '', 'desc'],
+    rows: [
+      [1, 40, 100, 200, 'hello'],
+      [2, 41, null, 201, 'hello2'],
+    ],
+  };
+  const base = { tableName: 'data', useFirstRowAsKeys: true, indexBased: false, nestedMode: false };
+
+  it('键值对格式：合并为 Lua 数组，空单元格跳过', () => {
+    const out = dataframeToLuaTable(df, base);
+    expect(out).toContain('        cost = {40, 100, 200},\n        desc = "hello",');
+    expect(out).toContain('cost = {41, 201},');
+    expect(out).not.toContain('[""]');
+  });
+
+  it('嵌套模式：首行为数字时按数组列，与嵌套字段共存', () => {
+    const nestedDf = {
+      columns: ['id', 'cost', '', '', 'items', ''],
+      rows: [
+        [1, 40, 100, 200, 'type', 'num'],
+        [null, null, null, null, 'Gold', 5],
+      ],
+    };
+    const out = dataframeToLuaTable(nestedDf, { ...base, nestedMode: true });
+    expect(out).toContain('cost = {40, 100, 200},');
+    expect(out).toContain('type = "Gold",');
+  });
+
+  it('[]列名 规则：首行像子表头时强制数组列', () => {
+    const strDf = {
+      columns: ['id', 'tags', '', 'items', ''],
+      rows: [
+        [1, 'fire', 'ice', 'type', 'num'],
+        [null, null, null, 'Gold', 5],
+      ],
+    };
+    const rules = parseNestedRules('【】tags');
+    expect(rules.get('tags')?.array).toBe(true);
+    const out = dataframeToLuaTable(strDf, { ...base, nestedMode: true, nestedRules: rules });
+    expect(out).toContain('tags = {"fire", "ice"},');
+  });
+
+  it('TypeScript / JSON 输出为数组', () => {
+    expect(dataframeToJsonValue(df, base)).toEqual([
+      { id: 1, cost: [40, 100, 200], desc: 'hello' },
+      { id: 2, cost: [41, 201], desc: 'hello2' },
+    ]);
+    const ts = dataframeToTsConfig(df, base);
+    expect(ts).toContain('cost: number[];');
+    expect(ts).toContain('cost: [40, 100, 200],');
   });
 });

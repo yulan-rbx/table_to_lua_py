@@ -3,8 +3,11 @@
 import type { Cell, DataFrame } from './dataframe';
 import {
   extractSingleFields,
+  groupFlatColumns,
   isValidValue,
+  mainFieldValue,
   parseNestedDataframe,
+  ValueList,
   type ConvertOptions,
   type NestedRecord,
 } from './converter';
@@ -64,10 +67,10 @@ export function buildRecords(df: DataFrame, options: ConvertOptions): NestedReco
   const records: NestedRecord[] = [];
   for (const row of df.rows) {
     const record: NestedRecord = new Map();
-    df.columns.forEach((col, i) => {
-      const val = row[i];
-      if (isValidValue(val)) record.set(String(col), val);
-    });
+    for (const field of groupFlatColumns(df.columns)) {
+      const val = mainFieldValue(row, field);
+      if (val instanceof ValueList || isValidValue(val)) record.set(field.name, val);
+    }
     records.push(record);
   }
   return records;

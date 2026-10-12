@@ -2,11 +2,11 @@
 // 键名同样做空格 / 连字符 → 下划线清洗，保证三种输出的字段名一致；JSON 不支持注释，headerComment 忽略
 
 import type { DataFrame } from './dataframe';
-import { isValidValue, type ConvertOptions } from './converter';
+import { isValidValue, ValueList, type ConvertOptions } from './converter';
 import { buildRecords, cellToJsValue, cleanKey, useRecordForm, type JsPrimitive } from './records';
 
 export interface JsonRecord {
-  [key: string]: JsPrimitive | JsonRecord | JsonRecord[];
+  [key: string]: JsPrimitive | JsPrimitive[] | JsonRecord | JsonRecord[];
 }
 export type JsonOutput = JsonRecord[] | (JsPrimitive | null)[][];
 
@@ -31,7 +31,9 @@ export function dataframeToJsonValue(df: DataFrame, options: ConvertOptions): Js
     const obj: JsonRecord = {};
     for (const [key, value] of record) {
       const k = cleanKey(key);
-      if (Array.isArray(value)) {
+      if (value instanceof ValueList) {
+        obj[k] = value.values.map((v) => cellToJsValue(v));
+      } else if (Array.isArray(value)) {
         obj[k] = value.map(subObject);
       } else if (value instanceof Map) {
         obj[k] = subObject(value);

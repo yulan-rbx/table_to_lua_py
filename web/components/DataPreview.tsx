@@ -27,7 +27,9 @@ export default function DataPreview({ df, structure, nestedMode, maxRows = 50 }:
     ).fill({ kind: 'plain' });
     if (!nestedMode || !structure) return roles;
     const result = roles.slice();
-    for (const { col } of structure.mainFields) result[col] = { kind: 'main' };
+    for (const { col, arrayCols } of structure.mainFields) {
+      for (const c of [col, ...(arrayCols ?? [])]) result[c] = { kind: 'main' };
+    }
     for (const info of structure.nestedFields) {
       for (const c of info.cols) result[c] = { kind: 'nested', nestedName: info.name };
     }
