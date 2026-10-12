@@ -1,0 +1,15 @@
+id	cost			desc
+1	40	100	200	hello
+2	41	101	201	hello2
+3	42	102	202	hello3
+
+local data={
+	{
+		id=1,
+		cost={40,100,200},
+		desc="hello1"
+	},
+	...
+}
+
+return data
