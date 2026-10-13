@@ -69,3 +69,18 @@ describe('JSON 导出', () => {
     expect(JSON.parse(text)).toEqual([{ item_id: 7, max_hp: 'x' }]);
   });
 });
+
+describe('valuesToDataFrame', () => {
+  it('飞书空单元格为空字符串时仍提升首行为表头（数组列）', () => {
+    const df = valuesToDataFrame([
+      ['id', 'costs', '', ''],
+      [1, 500, 1000, 1500],
+      [2, 200, '', ''],
+    ]);
+    expect(df.columns).toEqual(['id', 'costs', '', '']);
+    expect(df.rows).toEqual([
+      [1, 500, 1000, 1500],
+      [2, 200, null, null],
+    ]);
+  });
+});

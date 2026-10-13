@@ -23,11 +23,15 @@ export function fromRows(header: Cell[], dataRows: Cell[][]): DataFrame {
 }
 
 /** 飞书/Excel 二维数组 → DataFrame，复刻 get_sheet_data_as_dataframe 的表头提升逻辑：
- * 行数 > 1 且首行所有非空值均为非空字符串时，首行作为列名 */
-export function valuesToDataFrame(values: Cell[][]): DataFrame {
-  if (!values || values.length === 0) {
+ * 行数 > 1 且首行所有非空值均为非空字符串时，首行作为列名。
+ * 飞书 valueRenderOption=ToString 时空单元格返回 ''，先统一规整为 null（与 Excel / CSV 一致） */
+export function valuesToDataFrame(rawValues: Cell[][]): DataFrame {
+  if (!rawValues || rawValues.length === 0) {
     return { columns: [], rows: [] };
   }
+  const values = rawValues.map((row) =>
+    (row ?? []).map((v) => (v === undefined || (typeof v === 'string' && v.trim() === '') ? null : v))
+  );
   const width = Math.max(...values.map((r) => r.length));
   const indexColumns = Array.from({ length: width }, (_, i) => String(i));
   if (values.length > 1) {
