@@ -38,6 +38,10 @@ export interface AppOptions {
   feishu_write_start: string;
   /** 写回飞书：同时清空写入列下方的旧内容 */
   feishu_write_clear_below: boolean;
+  /** 配置 → 表格：输出到 file = 普通表格（下载），feishu = 写入飞书表格 */
+  config_output: 'file' | 'feishu';
+  /** 配置 → 表格：普通表格的下载格式 */
+  config_download_format: 'xlsx' | 'csv';
 }
 
 export const DEFAULT_OPTIONS: AppOptions = {
@@ -56,6 +60,8 @@ export const DEFAULT_OPTIONS: AppOptions = {
   feishu_write_sheet_id: '',
   feishu_write_start: 'A1',
   feishu_write_clear_below: false,
+  config_output: 'file',
+  config_download_format: 'xlsx',
 };
 
 /**

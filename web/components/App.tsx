@@ -43,7 +43,7 @@ export default function App({ help }: { help: React.ReactNode }) {
   const [sourceName, setSourceName] = useState('');
   const [error, setError] = useState('');
   const [managerOpen, setManagerOpen] = useState(false);
-  // 顶部工作区：表格 → 配置 / 配置 → 飞书（两个都常驻挂载，切换不丢状态）
+  // 顶部工作区：表格 → 配置 / 配置 → 表格（普通表格下载或写入飞书）（两个都常驻挂载，切换不丢状态）
   const [workspace, setWorkspace] = useState<'convert' | 'write'>('convert');
   const [helpState, setHelpState] = useState({ open: false, anchor: '', seq: 0 });
   const openHelp = useCallback(
@@ -188,7 +188,7 @@ export default function App({ help }: { help: React.ReactNode }) {
           {(
             [
               ['convert', '表格 → 配置'],
-              ['write', '配置 → 飞书表格'],
+              ['write', '配置 → 表格'],
             ] as const
           ).map(([key, label]) => (
             <button
